@@ -13,6 +13,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -20,14 +21,15 @@ emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
-[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json` and
-`debian-13.json` (created by the corresponding distro's first `make publish` if absent)
+[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json`,
+`debian-13.json` and `fedora-45.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
-[`almalinux/`](almalinux) and [`debian/`](debian). The rest of this README describes the Ubuntu box;
+[`almalinux/`](almalinux), [`debian/`](debian) and [`fedora/`](fedora).
+The rest of this README describes the Ubuntu box;
 see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux),
-[AlmaLinux](#almalinux) and [Debian](#debian) for how those differ, and
+[AlmaLinux](#almalinux), [Debian](#debian) and [Fedora](#fedora) for how those differ, and
 [gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
@@ -201,8 +203,8 @@ Additions. They still can't run VMs at the same time.
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo, Rocky Linux, AlmaLinux and Debian: macOS or Linux, arm64 or amd64),
-  and that the shell isn't running under Rosetta on Apple Silicon;
+  only; Gentoo, Rocky Linux, AlmaLinux, Debian and Fedora: macOS or Linux,
+  arm64 or amd64), and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
   the host's architecture, `qemu-img`, the UEFI firmware, an ISO tool for
@@ -674,6 +676,42 @@ make -C debian fixtures-test
 make debian-fixtures-test FIXTURES=virtualbox-uefi PROVIDERS=virtualbox
 ```
 
+## Fedora
+
+`fedora/` builds `hako/fedora-45` from Fedora's official Cloud Base Generic
+image (`Fedora-Cloud-Base-Generic-45-<compose>.<arch>.qcow2`: Btrfs root,
+NetworkManager, SELinux enforcing). The differences from the Ubuntu box:
+
+- **arm64 and amd64**, one box name, each built natively, with libvirt and
+  VirtualBox boxes. `make build` reads the image name and its SHA-256 from
+  the release's directory listing and CHECKSUM file
+  (`scripts/cloud-image.sh`); the box records the image in
+  `/etc/hako-release`.
+- **Packages are upgraded** at build time (`dnf upgrade`); the VM then
+  reboots, and only the running kernel is kept.
+- **Container-ready kernel modules:** the cloud image has only
+  `kernel-core` and `kernel-modules-core`; `kernel-modules` and
+  `kernel-modules-extra` add the netfilter modules Docker loads.
+- **Networking:** no NetworkManager profiles in the box. NetworkManager
+  brings up every ethernet NIC with DHCP by itself, and a profile Vagrant
+  adds for a NIC takes over that NIC.
+- **cloud-init stays off without a seed** (`ds-identify.cfg`), and the GRUB
+  menu timeout is 0. The box Vagrantfile adds a virtio RNG.
+- **VirtualBox**: the Guest Additions are built from the ISO against
+  `kernel-devel` (Fedora's kernel has the guest modules only on x86, and the
+  ISO's match the installed VirtualBox).
+- **Containers**: `make test` runs Moby's `check-config.sh` and loads
+  Docker's kernel modules; Docker itself is not installed.
+
+Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot 5.3 s,
+`vagrant up` 22 s, box 0.78 GB; VirtualBox boot 4.3 s,
+`vagrant up` 104 s (most of it adding the box), box 1.2 GB.
+
+```bash
+cd fedora && make                       # build, then test (or from the root: make fedora-all)
+make fedora-publish
+```
+
 ## Layout
 
 ```
@@ -684,12 +722,14 @@ gentoo.json            Gentoo box catalog (created by the first publish)
 rockylinux-10.json     Rocky Linux box catalog (created by the first publish)
 almalinux-10.json      AlmaLinux box catalog (created by the first publish)
 debian-13.json         Debian box catalog (created by the first publish)
+fedora-45.json         Fedora box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
 rockylinux/            Rocky Linux 10 box (same layout)
 almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)
+fedora/                Fedora 45 box (same layout)
 scripts/               doctor-lib.sh and install-deps-lib.sh, shared by every
                        distro's scripts/doctor and scripts/install-deps
 third_party/moby/      Moby's check-config.sh, run by every test script
