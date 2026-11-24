@@ -13,6 +13,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -20,14 +21,16 @@ emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
-[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json` and
-`debian-13.json` (created by the corresponding distro's first `make publish` if absent)
+[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json`,
+`debian-13.json` and `freebsd-15.1.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
-[`almalinux/`](almalinux) and [`debian/`](debian). The rest of this README describes the Ubuntu box;
+[`almalinux/`](almalinux), [`debian/`](debian) and [`freebsd/`](freebsd).
+The rest of this README describes the Ubuntu box;
 see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux),
-[AlmaLinux](#almalinux) and [Debian](#debian) for how those differ, and
+[AlmaLinux](#almalinux), [Debian](#debian) and [FreeBSD](#freebsd) for how
+those differ, and
 [gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
@@ -201,8 +204,8 @@ Additions. They still can't run VMs at the same time.
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo, Rocky Linux, AlmaLinux and Debian: macOS or Linux, arm64 or amd64),
-  and that the shell isn't running under Rosetta on Apple Silicon;
+  only; Gentoo, Rocky Linux, AlmaLinux, Debian and FreeBSD: macOS or Linux,
+  arm64 or amd64), and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
   the host's architecture, `qemu-img`, the UEFI firmware, an ISO tool for
@@ -674,6 +677,44 @@ make -C debian fixtures-test
 make debian-fixtures-test FIXTURES=virtualbox-uefi PROVIDERS=virtualbox
 ```
 
+## FreeBSD
+
+`freebsd/` builds `hako/freebsd-15.1` from FreeBSD's official
+BASIC-CLOUDINIT VM image (UFS), whose `nuageinit` reads the NoCloud seed.
+The differences from the Ubuntu box:
+
+- **arm64 and amd64**, one box name, each built natively, with libvirt and
+  VirtualBox boxes.
+- **The image is xz-compressed**, which Packer cannot read: `make build`
+  downloads it, checks its SHA-256 from the release's `CHECKSUM.SHA256`,
+  and unpacks it into `~/.cache/hako/freebsd` (`IMAGE_CACHE`), reusing it
+  while it matches. `xz` is needed on the host (`mise run deps` installs it).
+- **Updated at build time:** the base system with `pkg` (FreeBSD 15 installs
+  it as packages) or `freebsd-update`, and packages with `pkg upgrade`; the
+  VM then reboots into the updated system.
+- **sudo** comes from packages (Vagrant needs it), and **sh** is the login
+  shell: the box Vagrantfile sets `config.ssh.shell = "sh"`.
+- **Shared folders use rsync** (set in the box Vagrantfile): Vagrant cannot
+  mount VirtualBox shared folders in a FreeBSD guest. rsync is in the box.
+- **Networking:** DHCP on every NIC (`ifconfig_DEFAULT`), in the background.
+  The VirtualBox VM has an Intel 82540EM NIC (`em0`): FreeBSD attaches no
+  driver to VirtualBox's virtio NIC on Arm.
+- **VirtualBox guest support:** VBoxService from
+  `virtualbox-ose-additions-nox11` on amd64 (it is not built for arm64).
+- **Per-VM identity:** SSH host keys and the host id are made on each VM's
+  first boot. No boot menu wait (`autoboot_delay=0`).
+- **Boot time** is measured from `kern.boottime` to sshd's start. FreeBSD
+  is not Linux, so there is no container check.
+
+Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot to sshd
+4.0 s, `vagrant up` 20 s, box 0.90 GB; VirtualBox boot to sshd
+6.0 s, `vagrant up` 26 s, box 0.87 GB.
+
+```bash
+cd freebsd && make                      # build, then test (or from the root: make freebsd-all)
+make freebsd-publish
+```
+
 ## Layout
 
 ```
@@ -684,12 +725,14 @@ gentoo.json            Gentoo box catalog (created by the first publish)
 rockylinux-10.json     Rocky Linux box catalog (created by the first publish)
 almalinux-10.json      AlmaLinux box catalog (created by the first publish)
 debian-13.json         Debian box catalog (created by the first publish)
+freebsd-15.1.json      FreeBSD box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
 rockylinux/            Rocky Linux 10 box (same layout)
 almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)
+freebsd/               FreeBSD 15.1 box (same layout)
 scripts/               doctor-lib.sh and install-deps-lib.sh, shared by every
                        distro's scripts/doctor and scripts/install-deps
 third_party/moby/      Moby's check-config.sh, run by every test script
