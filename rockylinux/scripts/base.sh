@@ -16,6 +16,14 @@ dnf -y upgrade --refresh
 # kernel updates bring the matching one.)
 dnf -y install kernel-modules-extra
 
+# Resolve the box's own hostname (hako, from the build's cloud-init
+# meta-data) locally. nsswitch asks dns before myhostname, and libvirt's
+# dnsmasq answers the A query for the bare name but lets the AAAA query time
+# out, so every getaddrinfo() of it blocks for 15 s: rsyslog and cockpit's
+# update-issue do one at startup, adding 15 s to each boot. (Vagrant adds
+# its own entry when a Vagrantfile sets config.vm.hostname.)
+printf '127.0.1.1   %s\n::1         %s\n' "$(hostname)" "$(hostname)" >> /etc/hosts
+
 # Vagrant-friendly sshd: no reverse DNS lookups on login.
 install -d -m 0755 /etc/ssh/sshd_config.d
 printf 'UseDNS no\n' > /etc/ssh/sshd_config.d/10-hako.conf

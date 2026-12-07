@@ -64,3 +64,50 @@ Rocky 10's x86-64-v3 requirement:
 
 Linux with KVM keeps `host`. A Vagrantfile that sets `qe.cpu = "host"` on an
 affected Mac overrides the box and brings the panic back.
+
+### Boot takes 15 s longer on a Linux host with vagrant-libvirt
+
+**Symptom.** Every other check passes, but `make test` ends with:
+
+```
+FAIL: boot took 24.9s, over 15s
+```
+
+`systemd-analyze blame` in the guest shows two units each taking 15 seconds:
+
+```
+15.061s rsyslog.service
+15.055s cockpit-issue.service
+```
+
+Seen on a Pop!_OS (Ubuntu) host with vagrant-libvirt. The same box passes on
+an Intel Mac with vagrant-qemu.
+
+**Cause.** Both services look up the box's own hostname, `hako`, when they
+start, and that lookup takes 15 seconds. `/etc/hosts` has no entry for
+`hako`, and `nsswitch.conf` lists `hosts: files dns myhostname`, so the
+lookup goes to DNS before `myhostname` can answer it locally.
+
+On vagrant-libvirt, the guest's DNS server is libvirt's dnsmasq
+(`192.168.121.1`). dnsmasq also hands out the guest's IP address, so it
+answers the IPv4 query for `hako` at once. It has no IPv6 address for `hako`,
+though, and the IPv6 query goes unanswered until it times out. The host's own
+resolver isn't the slow part: it fails `hako` immediately with SERVFAIL. Most
+likely dnsmasq doesn't pass that SERVFAIL on to the guest, so the guest waits
+out its full timeout.
+
+On a Mac, vagrant-qemu uses QEMU's user-mode network. Its DNS forwarder
+(`10.0.2.3`) knows no guest names and passes every query to macOS, which
+quickly answers "no such name" for both queries. The guest then falls through
+to `myhostname`, so nothing waits.
+
+**Fix.** `scripts/base.sh` adds the hostname to `/etc/hosts` at build time:
+
+```
+127.0.1.1   hako
+::1         hako
+```
+
+The lookup never reaches DNS. On the Linux host, boot went from 27.0 s to
+8.3 s. A Vagrantfile that sets `config.vm.hostname` gets its own entry from
+Vagrant.
