@@ -28,8 +28,12 @@ on an Intel Mac. macOS saves the crash report in
 `~/Library/Logs/DiagnosticReports/qemu-system-x86_64-*.ips`.
 
 **Fix.** `packer/qemu.pkr.hcl` sets `disable_vnc = true`. The build has no
-`boot_command`, so Packer has nothing to type over VNC. The catch: you can't
-watch the build over VNC.
+`boot_command`, so Packer has nothing to type over VNC.
+
+**Don't watch the build over VNC.** The setting only stops Packer from
+connecting: QEMU still opens the VNC port, and Packer still prints its
+`vnc://` address. A viewer that connects there is likely to crash QEMU the
+same way.
 
 ### The VM never reaches SSH on an Intel Mac with AVX-512
 
