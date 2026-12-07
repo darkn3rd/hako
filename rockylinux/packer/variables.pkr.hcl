@@ -90,6 +90,11 @@ locals {
   vm_name  = "hako-rockylinux-${var.os_version}-${var.arch}"
   box_dir  = "${path.root}/../boxes"
 
+  # HVF on an Intel Mac passes the host's AVX-512 CPUID bits through without
+  # enabling the AVX-512 XSAVE state, which can crash the guest at boot. Use a
+  # model without AVX-512 there. Keep it the same as vagrantfiles/box.rb.
+  cpu_model = var.arch == "amd64" && var.accelerator == "hvf" ? "Skylake-Client" : "host"
+
   efi_code_path = var.efi_code != "" ? var.efi_code : "${var.qemu_share_dir}/${local.cfg.efi_code}"
   efi_vars_path = var.efi_vars != "" ? var.efi_vars : "${var.qemu_share_dir}/${local.cfg.efi_vars}"
 
