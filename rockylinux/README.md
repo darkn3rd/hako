@@ -117,7 +117,7 @@ The lookup never reaches DNS. On the Linux host, boot went from 27.0 s to
 8.3 s. A Vagrantfile that sets `config.vm.hostname` gets its own entry from
 Vagrant.
 
-### vagrant-qemu with BIOS never reaches SSH
+### The cloud image's graphical GRUB hangs BIOS boots under vagrant-qemu
 
 **Symptom.** `make fixtures-test` fails `qemu-bios` with Vagrant's
 `Timed out while waiting for the machine to boot`. The other fixtures,
