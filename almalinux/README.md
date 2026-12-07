@@ -4,6 +4,15 @@ A Vagrant box built from AlmaLinux's official GenericCloud image. Build, test
 and publish it from this directory; see the
 [root README](../README.md#almalinux) for how it is built and what it holds.
 
+## About AlmaLinux
+
+AlmaLinux aims to be ABI (application binary interface) compatible with Red
+Hat Enterprise Linux (RHEL): software and kernel modules built for RHEL should
+run on it. It does not promise to match RHEL bug for bug (see its
+[FAQ](https://wiki.almalinux.org/FAQ)), which leaves it room to differ. One
+example is its extra x86-64-v2 build for older CPUs, which RHEL 10 does not
+support.
+
 ## Challenges
 
 ### VirtualBox Guest Additions fail to build on AlmaLinux 10.3

@@ -4,6 +4,12 @@ A Vagrant box built from Rocky Linux's official GenericCloud Base image.
 Build, test and publish it from this directory; see the
 [root README](../README.md#rocky-linux) for how it is built and what it holds.
 
+## About Rocky Linux
+
+Rocky Linux aims to be exactly like Red Hat Enterprise Linux (RHEL), known as
+"bug-for-bug" compatibility: it should behave as RHEL does, bugs included. What
+you build and test on Rocky should carry over to RHEL.
+
 ## Challenges
 
 ### QEMU crashes when Packer connects over VNC on an Intel Mac
