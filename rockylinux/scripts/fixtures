@@ -304,7 +304,7 @@ cmd_test() {
     log=$fixtures/$n/test.log
     printf 'RUN  %s ...\n' "$n"
     if ( run_fixture "$n" ) > "$log" 2>&1; then
-      echo "PASS $n: $(grep -a -m1 '^boot mode:' "$log"), $(grep -a 'Startup finished' "$log" | tail -1 | sed 's/.*= //')"
+      echo "PASS $n: $(grep -a -m1 '^boot mode:' "$log"), $(grep -a 'Startup finished' "$log" | tail -1 | sed 's/.*= //')" | tr -d '\r'
       pass="$pass $n"
     else
       echo "FAIL $n (full log: fixtures/$n/test.log); last lines:"
