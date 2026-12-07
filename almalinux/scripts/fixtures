@@ -94,6 +94,7 @@ skip_reason() {
     virtualbox)
       command -v VBoxManage >/dev/null || { echo "VirtualBox is not installed"; return 0; } ;;
   esac
+  [[ -n $VERSION ]] || { echo "no $ARCH box in boxes/ (make build)"; return 0; }
   local box_file
   box_file=$(box_file_for "$provider")
   [[ -f $root/$box_file ]] ||
@@ -257,7 +258,7 @@ select_names() {
 }
 
 cmd_list() {
-  echo "$box $VERSION ($ARCH) on $HOST_OS"
+  echo "$box ${VERSION:-(no box built)} ($ARCH) on $HOST_OS"
   local n reason
   for n in $names; do
     if reason=$(skip_reason "$n"); then printf '  %-17s skip: %s\n' "$n" "$reason"

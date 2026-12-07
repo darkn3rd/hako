@@ -9,8 +9,8 @@
 #   make fixtures-test              # boot each one that this machine can run
 #   make publish                    # GitHub release + update ../rockylinux-10.json
 #
-# VERSION defaults to today's date (YYYY.MM.DD). Pass VERSION=... to test or
-# publish a box built on another day.
+# VERSION is a date (YYYY.MM.DD). make build uses today's; test, fixtures and
+# publish use the newest box in boxes/. Pass VERSION=... for another one.
 #
 # arm64 and amd64, each built natively (never emulated) from Rocky Linux's
 # GenericCloud Base image for that architecture. Rocky 10's x86_64 build
@@ -36,8 +36,17 @@ DOCKER_TEST ?= 1
 ifndef ARCH
 ARCH := $(if $(filter arm64 aarch64,$(shell uname -m)),arm64,amd64)
 endif
+# VERSION: building makes a new box, dated today; everything else (test,
+# fixtures, catalog, publish) acts on the newest box already in boxes/ for
+# this ARCH and PROVIDERS. Left empty when there is none (see need-box).
+BUILD_GOALS := all build build-libvirt build-virtualbox
 ifndef VERSION
+ifneq ($(filter $(BUILD_GOALS),$(or $(MAKECMDGOALS),all)),)
 VERSION := $(shell date +%Y.%m.%d)
+else
+VERSION := $(lastword $(sort $(foreach p,$(PROVIDERS), \
+  $(patsubst boxes/$(NAME)-%-$(p)-$(ARCH).box,%,$(wildcard boxes/$(NAME)-*-$(p)-$(ARCH).box)))))
+endif
 endif
 HOST_OS := $(shell uname -s)
 
@@ -107,7 +116,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var ar
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox test need-box local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -152,8 +161,12 @@ build-virtualbox: $(LIBVIRT_IMAGE)
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt
 
+# Stop early when no box has been built (VERSION came out empty).
+need-box:
+	@[ -n "$(VERSION)" ] || { echo "no $(ARCH) boxes in boxes/ for $(PROVIDERS); run make build first" >&2; exit 1; }
+
 # Local catalog with file:// URLs to the boxes in boxes/ (not committed).
-local-catalog:
+local-catalog: need-box
 	rm -f $(LOCAL_CATALOG)
 	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
@@ -190,13 +203,13 @@ fixtures-env:
 	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)"
 
 # Update the committed catalog with the release download URLs + checksums.
-catalog:
+catalog: need-box
 	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
 # (stat -f is BSD/macOS, stat -c is GNU/Linux.)
-check-size:
+check-size: need-box
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
 	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \

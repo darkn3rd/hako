@@ -363,8 +363,11 @@ make fixtures-test FIXTURES="virtualbox-uefi"   # only some
   (`scripts/fixtures gen libvirt-uefi`) generates it even if this machine
   can't run it.
 - The fixtures use the boxes in `boxes/` (through the local catalog that
-  `make test` also builds), so build first, and pass `VERSION=` for a box
-  built on another day.
+  `make test` also builds), so build first. In `rockylinux/` and
+  `almalinux/`, `make test`, the fixtures and `make publish` take the newest
+  box in `boxes/` for this architecture, and stop with "run make build
+  first" when there is none; `make build` dates a new box today. Pass
+  `VERSION=` to pick another.
 - The VirtualBox box ships set to UEFI; `virtualbox-bios` switches it to
   BIOS with `vb.customize ["modifyvm", :id, "--firmware", "bios"]`.
 - UEFI firmware for qemu and libvirt comes from the same place as the build:
