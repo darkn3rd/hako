@@ -111,3 +111,29 @@ to `myhostname`, so nothing waits.
 The lookup never reaches DNS. On the Linux host, boot went from 27.0 s to
 8.3 s. A Vagrantfile that sets `config.vm.hostname` gets its own entry from
 Vagrant.
+
+### vagrant-qemu with BIOS never reaches SSH
+
+**Symptom.** `make fixtures-test` fails `qemu-bios` with Vagrant's
+`Timed out while waiting for the machine to boot`. The other fixtures,
+including `qemu-uefi` and `libvirt-bios`, pass. The guest's serial console
+stays empty: no kernel messages at all.
+
+Seen on a Pop!_OS (Ubuntu) host with vagrant-qemu 0.8.0 and KVM.
+
+**Cause.** Rocky's cloud image sets `GRUB_TERMINAL_OUTPUT="gfxterm"`, a
+graphical GRUB screen that needs a video adapter. vagrant-qemu always starts
+QEMU with `-vga none`. Under UEFI that is fine: the firmware gives gfxterm
+something to draw on. Under BIOS (SeaBIOS) there is nothing, and GRUB never
+loads the kernel. libvirt adds a video adapter by default, so `libvirt-bios`
+boots.
+
+Booting the box's disk directly under SeaBIOS confirms it: with `-vga none`
+the serial port gets nothing, and with `-vga std` it boots normally. With
+GRUB set to `console` (or `serial console`), it boots with `-vga none` too.
+
+**Fix.** `scripts/base.sh` sets `GRUB_TERMINAL_OUTPUT="console"` before it
+runs `grub2-mkconfig`. The text console works with or without a video
+adapter, under BIOS and UEFI, and needs no serial port (VirtualBox has none
+by default). The build stops if the image's `/etc/default/grub` no longer
+has the line to change.

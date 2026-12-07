@@ -43,6 +43,11 @@ sed -i 's/ crashkernel=[^ "]*//' /etc/default/grub
 
 # No GRUB menu wait (the image waits 1 s): one kernel, no one at the console.
 sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+# GRUB on the text console, not gfxterm (the image's setting). A BIOS VM
+# with no video adapter, as vagrant-qemu starts one (-vga none), gives
+# gfxterm nothing to draw on, and GRUB then never loads the kernel.
+sed -i 's/^GRUB_TERMINAL_OUTPUT=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
+grep -qx 'GRUB_TERMINAL_OUTPUT="console"' /etc/default/grub
 grub2-mkconfig -o /boot/grub2/grub.cfg
 
 # Networking: no per-NIC profiles in the box. NetworkManager then brings up
