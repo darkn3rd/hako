@@ -327,46 +327,52 @@ integration tests of how a user runs it: it writes an example Vagrantfile for
 each provider and boot mode, boots each one this machine can run, and checks
 that the guest came up in the mode the name claims (`/sys/firmware/efi` is
 there for UEFI and absent for BIOS), that sudo works and the system is
-healthy, and that it comes up again after `vagrant reload`. The Vagrantfiles
+healthy, and that it comes up again after `vagrant reload`. The VirtualBox
+fixtures also check the default `/vagrant` shared folder. The Vagrantfiles
 are test fixtures: generated into `<distro>/fixtures/` and not committed.
 
-So far only the Gentoo box has fixtures (`gentoo/scripts/fixtures`); the
-other distros are to follow the same scheme. The fixtures for an amd64 box:
+Gentoo, Rocky Linux and AlmaLinux have fixtures (`<distro>/scripts/fixtures`).
+On amd64 every provider has both modes, because the disks boot either way:
+Gentoo's box is built hybrid BIOS/UEFI, and the Rocky Linux and AlmaLinux
+disks are hybrid as in their GenericCloud images. arm64 is UEFI only. Gentoo
+has no VirtualBox box, so no VirtualBox fixtures.
 
-| Fixture        | Provider        | Boot mode | Needs                                  |
-|----------------|-----------------|-----------|----------------------------------------|
-| `qemu-bios`    | vagrant-qemu    | BIOS      | QEMU, the `vagrant-qemu` plugin        |
-| `qemu-uefi`    | vagrant-qemu    | UEFI      | the above, plus edk2 firmware          |
-| `libvirt-bios` | vagrant-libvirt | BIOS      | Linux, libvirt, `vagrant-libvirt`      |
-| `libvirt-uefi` | vagrant-libvirt | UEFI      | the above, plus OVMF firmware          |
+| Fixture           | Provider        | Boot mode | Needs                                  |
+|-------------------|-----------------|-----------|----------------------------------------|
+| `qemu-bios`       | vagrant-qemu    | BIOS      | amd64; QEMU, the `vagrant-qemu` plugin |
+| `qemu-uefi`       | vagrant-qemu    | UEFI      | QEMU, `vagrant-qemu`; edk2 firmware on amd64 |
+| `libvirt-bios`    | vagrant-libvirt | BIOS      | amd64; Linux, libvirt, `vagrant-libvirt` |
+| `libvirt-uefi`    | vagrant-libvirt | UEFI      | amd64; the above, plus OVMF firmware   |
+| `virtualbox-bios` | VirtualBox      | BIOS      | amd64; VirtualBox                      |
+| `virtualbox-uefi` | VirtualBox      | UEFI      | VirtualBox                             |
 
 ```bash
-cd gentoo                   # the distro directory
+cd rockylinux               # the distro directory
 make fixtures-list          # which fixtures this machine can run, and why not
 make fixtures               # write fixtures/<provider>-<mode>/Vagrantfile, run nothing
 make fixtures-test          # boot, check, reload, check and destroy each
-make fixtures-test FIXTURES="qemu-uefi"      # only some
+make fixtures-test FIXTURES="virtualbox-uefi"   # only some
 ```
 
 - A fixture this machine can't run is skipped with the reason (no plugin, no
-  Linux, no firmware), not failed. The run fails if any fixture fails, or if
-  nothing could run.
+  Linux, no firmware, no box file for that provider), not failed. The run
+  fails if any fixture fails, or if nothing could run.
 - Each fixture has its own directory, because Vagrant keeps its state beside
   the Vagrantfile. To bring one up yourself:
   `cd fixtures/qemu-uefi && vagrant up --provider qemu`. Naming a fixture
   (`scripts/fixtures gen libvirt-uefi`) generates it even if this machine
   can't run it.
-- The fixtures use the box in `boxes/` (through the local catalog that
-  `make test` also builds), so build first.
-- UEFI firmware comes from the same place as the build: Homebrew's QEMU on a
-  Mac, the distro's OVMF on Linux; set `EFI_CODE=` and `EFI_VARS=` to
-  override. An arm64 box is UEFI only, so it has just `qemu-uefi`, where
-  vagrant-qemu attaches the firmware itself.
+- The fixtures use the boxes in `boxes/` (through the local catalog that
+  `make test` also builds), so build first, and pass `VERSION=` for a box
+  built on another day.
+- The VirtualBox box ships set to UEFI; `virtualbox-bios` switches it to
+  BIOS with `vb.customize ["modifyvm", :id, "--firmware", "bios"]`.
+- UEFI firmware for qemu and libvirt comes from the same place as the build:
+  Homebrew's QEMU on a Mac, the distro's OVMF on Linux; set `EFI_CODE=` and
+  `EFI_VARS=` to override. On arm64, vagrant-qemu attaches the firmware itself.
 - On Linux the libvirt fixtures need the `libvirt` group in your session
   (log in again after joining it, or `sg libvirt -c 'make fixtures-test'`);
   without it they are skipped.
-- There are no VirtualBox fixtures yet: they come with the first box that
-  has both fixtures and a VirtualBox box.
 
 Status (Gentoo): on an x86 Linux host all four pass (2026-11-24). On an
 Intel Mac `qemu-bios` and `qemu-uefi` passed before the GRUB text-terminal
@@ -618,8 +624,9 @@ Inside each distro directory:
   scripts/             provisioning, catalog, OVF, release notes, test helpers;
                        doctor, install-deps and requirements.sh (mise tasks)
   vagrantfiles/box.rb  Vagrantfile embedded in the boxes
-  fixtures/            Gentoo only: generated example Vagrantfiles per provider
-                       and boot mode (scripts/fixtures; not committed)
+  fixtures/            Gentoo, Rocky Linux and AlmaLinux: generated example
+                       Vagrantfiles per provider and boot mode
+                       (scripts/fixtures; not committed)
 ```
 
 ## Roadmap
