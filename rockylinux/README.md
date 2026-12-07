@@ -27,13 +27,18 @@ in its HVF memory protection code (`do_hv_vm_protect`). Seen with QEMU 11.0.1
 on an Intel Mac. macOS saves the crash report in
 `~/Library/Logs/DiagnosticReports/qemu-system-x86_64-*.ips`.
 
-**Fix.** `packer/qemu.pkr.hcl` sets `disable_vnc = true`. The build has no
-`boot_command`, so Packer has nothing to type over VNC.
+**Fix.** The build has no `boot_command`, so it needs no VNC at all.
+`packer/qemu.pkr.hcl` turns it off in two places:
 
-**Don't watch the build over VNC.** The setting only stops Packer from
-connecting: QEMU still opens the VNC port, and Packer still prints its
-`vnc://` address. A viewer that connects there is likely to crash QEMU the
-same way.
+- `disable_vnc = true` stops Packer from connecting. On its own it is not
+  enough: the QEMU plugin (1.1.8) still passes QEMU `-vnc <addr>:<n>`, so
+  QEMU opens a VNC port that any viewer can connect to.
+- `qemuargs = [["-vnc", "none"]]` replaces that argument, so QEMU opens no
+  VNC port.
+
+**Ignore the `vnc://` address.** Packer still prints
+`connect via VNC without a password to vnc://127.0.0.1:59..`, because it
+prints that for every headless build. Nothing listens there.
 
 ### The VM never reaches SSH on an Intel Mac with AVX-512
 

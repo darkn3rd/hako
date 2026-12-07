@@ -32,7 +32,11 @@ source "qemu" "libvirt" {
   display            = "none"
   # No boot_command, so VNC is not needed. On Intel Macs, QEMU 11.0.1 with
   # HVF aborts when a VNC client makes it refresh the VGA screen.
+  # disable_vnc only stops Packer from connecting; the plugin still passes
+  # QEMU -vnc <addr>:<n>. Overriding that with -vnc none leaves no VNC port
+  # open at all. (Packer still prints a vnc:// address: nothing listens.)
   disable_vnc = true
+  qemuargs    = [["-vnc", "none"]]
 
   # NoCloud seed for the build only (volume label must be "cidata").
   cd_files        = ["${path.root}/../cloud-init/meta-data", "${path.root}/../cloud-init/user-data"]
