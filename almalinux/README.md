@@ -51,3 +51,36 @@ that image's version:
 ```bash
 make build PROVIDERS=virtualbox VERSION=YYYY.MM.DD
 ```
+
+### Boot takes 15 s longer on a Linux host with vagrant-libvirt
+
+**Symptom.** Every other check passes, but `make test` ends with:
+
+```
+FAIL: boot took 24.3s, over 15s
+```
+
+`systemd-analyze blame` in the guest shows `rsyslog.service` taking
+15 seconds:
+
+```
+15.056s rsyslog.service
+```
+
+Seen on a Pop!_OS (Ubuntu) host with vagrant-libvirt. The Rocky Linux box had
+the same problem; see
+[its README](../rockylinux/README.md#boot-takes-15-s-longer-on-a-linux-host-with-vagrant-libvirt)
+for how it was tracked down.
+
+**Cause.** rsyslog looks up the box's own hostname, `hako`, when it starts,
+and that lookup takes 15 seconds. `/etc/hosts` has no entry for `hako`, and
+`nsswitch.conf` lists `hosts: files dns myhostname`, so the lookup goes to
+DNS before `myhostname` can answer it locally. libvirt's dnsmasq answers the
+IPv4 query for `hako` at once but leaves the IPv6 query to time out.
+
+**Fix.** `scripts/base.sh` adds the hostname to `/etc/hosts` at build time:
+
+```
+127.0.1.1   hako
+::1         hako
+```

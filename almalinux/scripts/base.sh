@@ -16,6 +16,14 @@ dnf -y upgrade --refresh
 # kernel updates bring the matching one.)
 dnf -y install kernel-modules-extra
 
+# Resolve the box's own hostname (hako, from the build's cloud-init
+# meta-data) locally. nsswitch asks dns before myhostname, and libvirt's
+# dnsmasq answers the A query for the bare name but lets the AAAA query time
+# out, so every getaddrinfo() of it blocks for 15 s: rsyslog does one at
+# startup, adding 15 s to each boot. (Vagrant adds its own entry when a
+# Vagrantfile sets config.vm.hostname.)
+printf '127.0.1.1   %s\n::1         %s\n' "$(hostname)" "$(hostname)" >> /etc/hosts
+
 # Vagrant-friendly sshd: no reverse DNS lookups on login.
 install -d -m 0755 /etc/ssh/sshd_config.d
 printf 'UseDNS no\n' > /etc/ssh/sshd_config.d/10-hako.conf
@@ -35,6 +43,12 @@ sed -i 's/ crashkernel=[^ "]*//' /etc/default/grub
 
 # No GRUB menu wait (the image waits 1 s): one kernel, no one at the console.
 sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+# GRUB on the text console. AlmaLinux's image already sets this (Rocky's sets
+# gfxterm); keep it so: a BIOS VM with no video adapter, as vagrant-qemu
+# starts one (-vga none), gives gfxterm nothing to draw on, and GRUB then
+# never loads the kernel.
+sed -i 's/^GRUB_TERMINAL_OUTPUT=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
+grep -qx 'GRUB_TERMINAL_OUTPUT="console"' /etc/default/grub
 grub2-mkconfig -o /boot/grub2/grub.cfg
 
 # Networking: no per-NIC profiles in the box. NetworkManager then brings up
