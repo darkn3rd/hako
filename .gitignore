@@ -29,3 +29,7 @@ build-*.out
 
 # Generated example Vagrantfiles (<distro>/scripts/fixtures)
 */fixtures/
+
+# Run records: output and JSON of each make build/test/fixtures-test
+# (scripts/run-log)
+*/logs/

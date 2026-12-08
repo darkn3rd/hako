@@ -112,6 +112,11 @@ LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
+# Records a run in logs/ (output, versions, host and guest facts): see
+# ../scripts/run-log. $(call run_log,TARGET,LABEL,KEY=VALUE ...) COMMAND
+run_log = ../scripts/run-log logs $(1) $(2) distro=$(OS) os_version=$(OS_VERSION) \
+  arch=$(ARCH) box_version=$(VERSION) $(3) --
+
 PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
@@ -172,7 +177,10 @@ local-catalog: need-box
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
+	@$(foreach p,$(PROVIDERS),$(call run_log,test,$(p),provider=$(p) \
+	  vagrant_provider=$(if $(filter virtualbox,$(p)),virtualbox,$(LIBVIRT_VAGRANT)) \
+	  accel=$(if $(filter virtualbox,$(p)),virtualbox,$(ACCEL)) max_boot=$(MAX_BOOT) \
+	  docker_test=$(DOCKER_TEST)) env MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
 	  LIBVIRT_VAGRANT=$(LIBVIRT_VAGRANT) scripts/test-box.sh $(p) \
 	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
 

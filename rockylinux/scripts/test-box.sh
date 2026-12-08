@@ -72,7 +72,8 @@ VF
 
 start=$(date +%s)
 vagrant up --provider "$vagrant_provider"
-echo "vagrant up took $(( $(date +%s) - start ))s"
+up_seconds=$(( $(date +%s) - start ))
+echo "vagrant up took ${up_seconds}s"
 
 # Wait until systemd reports the boot as finished.
 for _ in $(seq 1 30); do
@@ -97,6 +98,20 @@ if [[ -z $total || $seconds == 0.0 ]]; then
   exit 1
 fi
 echo "boot time: ${seconds}s (limit ${max_boot}s)"
+
+# For scripts/run-log, when make test runs under it: what the guest booted
+# with, recorded before the checks so a failed run has it too.
+if [[ -n ${HAKO_RUN_FACTS:-} ]]; then
+  {
+    echo "vagrant_up_s=$up_seconds"
+    echo "boot_s=$seconds"
+    vagrant ssh -c 'echo "kernel=$(uname -r)"
+      if [ -d /sys/firmware/efi ]; then echo firmware=uefi; else echo firmware=bios; fi
+      sed -n "s/^IMAGE=/image=/p" /etc/hako-release
+      v=$(/sbin/modinfo -F version vboxsf 2>/dev/null) && echo "guest_additions=$v"
+      true' | tr -d '\r' || true
+  } >> "$HAKO_RUN_FACTS"
+fi
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"

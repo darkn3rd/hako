@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Run a make step's command and record the run: its output in a .log file
+and what it ran on in a .json file, both in LOGS_DIR, named after the start
+time (UTC), the target and LABEL.
+
+  run-log LOGS_DIR TARGET LABEL [KEY=VALUE ...] -- COMMAND [ARG ...]
+
+KEY=VALUE pairs (distro, arch, box_version, provider, ...) are stored as
+given under "run". The command's output still goes to the terminal, and
+run-log exits with the command's status, so make behaves as without it.
+
+The command can add facts it learns, such as the guest's kernel, by
+appending KEY=VALUE lines to the file named by $HAKO_RUN_FACTS; they are
+stored under "guest". run-log itself adds the host (OS, CPU) and the
+versions of the tools a build or test uses.
+"""
+
+import datetime
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+SCHEMA = 1
+
+
+def parse_args(argv):
+    if "--" not in argv:
+        sys.exit("usage: run-log LOGS_DIR TARGET LABEL [KEY=VALUE ...] -- COMMAND [ARG ...]")
+    sep = argv.index("--")
+    head, command = argv[:sep], argv[sep + 1:]
+    if len(head) < 3 or not command:
+        sys.exit("usage: run-log LOGS_DIR TARGET LABEL [KEY=VALUE ...] -- COMMAND [ARG ...]")
+    logs_dir, target, label, pairs = head[0], head[1], head[2], head[3:]
+    run = {}
+    for pair in pairs:
+        key, eq, value = pair.partition("=")
+        if not eq or not key:
+            sys.exit(f"run-log: not KEY=VALUE: {pair!r}")
+        run[key] = value
+    return logs_dir, target, label, run, command
+
+
+def output(*cmd):
+    """First line of a command's output, or None if it is missing or fails."""
+    if not shutil.which(cmd[0]):
+        return None
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = out.strip().splitlines()
+    return lines[0].strip() if lines else None
+
+
+def version_in(text):
+    match = re.search(r"\d+(\.\d+)+\S*", text or "")
+    return match.group(0) if match else None
+
+
+def host_info():
+    info = {"name": socket.gethostname(), "arch": platform.machine(),
+            "kernel": platform.release()}
+    if sys.platform == "darwin":
+        info["os"] = f"macOS {platform.mac_ver()[0]}"
+        info["cpu"] = output("sysctl", "-n", "machdep.cpu.brand_string")
+    else:
+        try:
+            release = dict(line.rstrip("\n").split("=", 1)
+                           for line in open("/etc/os-release") if "=" in line)
+            info["os"] = release.get("PRETTY_NAME", "").strip('"') or None
+        except OSError:
+            info["os"] = None
+        try:
+            info["cpu"] = next(line.split(":", 1)[1].strip()
+                               for line in open("/proc/cpuinfo") if line.startswith("model name"))
+        except (OSError, StopIteration):
+            info["cpu"] = None
+    return info
+
+
+def tool_versions():
+    tools = {
+        "packer": version_in(output("packer", "version")),
+        "qemu": version_in(output("qemu-system-x86_64", "--version")
+                           or output("qemu-system-aarch64", "--version")),
+        "virtualbox": output("VBoxManage", "--version"),
+        "vagrant": version_in(output("vagrant", "--version")),
+        "libvirt": version_in(output("virsh", "--version")),
+    }
+    plugins = {}
+    if shutil.which("vagrant"):
+        try:
+            listing = subprocess.run(["vagrant", "plugin", "list"], capture_output=True,
+                                     text=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            listing = ""
+        for match in re.finditer(r"^(vagrant-[\w-]+) \(([^,)]+)", listing, re.M):
+            plugins[match.group(1)] = match.group(2)
+    tools["vagrant_plugins"] = plugins
+    return tools
+
+
+def repo_info():
+    repo = os.path.dirname(os.path.realpath(__file__))
+
+    def git(*args):
+        return output("git", "-C", repo, *args)
+    return {"commit": git("rev-parse", "--short", "HEAD"),
+            "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+
+
+def read_facts(path):
+    facts = {}
+    try:
+        for line in open(path):
+            key, eq, value = line.rstrip("\r\n").partition("=")
+            if eq and key:
+                facts[key] = value
+    except OSError:
+        pass
+    return facts
+
+
+def run_teed(command, log_path, env):
+    """Run command, copying its output to the terminal and to log_path."""
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        # Ctrl-C reaches the command too (same process group): wait for it to
+        # stop, then record the run as interrupted.
+        interrupted = False
+        while True:
+            try:
+                chunk = os.read(proc.stdout.fileno(), 65536)
+            except KeyboardInterrupt:
+                interrupted = True
+                continue
+            if not chunk:
+                break
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            log.write(chunk)
+        while True:
+            try:
+                return proc.wait(), interrupted
+            except KeyboardInterrupt:
+                interrupted = True
+
+
+def main():
+    logs_dir, target, label, run, command = parse_args(sys.argv[1:])
+    os.makedirs(logs_dir, exist_ok=True)
+
+    started = datetime.datetime.now(datetime.timezone.utc)
+    stem = f"{started:%Y%m%dT%H%M%SZ}-{target}-{label}"
+    log_path = os.path.join(logs_dir, stem + ".log")
+    facts_path = os.path.join(logs_dir, stem + ".facts")
+    env = dict(os.environ, HAKO_RUN_FACTS=os.path.abspath(facts_path))
+
+    t0 = time.monotonic()
+    try:
+        status, interrupted = run_teed(command, log_path, env)
+    except OSError as err:
+        print(f"run-log: cannot run {command[0]}: {err}", file=sys.stderr)
+        status, interrupted = 127, False
+    duration = round(time.monotonic() - t0, 1)
+
+    guest = read_facts(facts_path)
+    try:
+        os.remove(facts_path)
+    except OSError:
+        pass
+
+    if interrupted:
+        result = "interrupted"
+    else:
+        result = "pass" if status == 0 else "fail"
+    record = {
+        "schema": SCHEMA,
+        "started": started.isoformat(timespec="seconds"),
+        "duration_s": duration,
+        "target": target,
+        "label": label,
+        "result": result,
+        "exit_status": status,
+        "command": command,
+        "log": os.path.basename(log_path),
+        "run": run,
+        "guest": guest,
+        "host": host_info(),
+        "tools": tool_versions(),
+        "repo": repo_info(),
+    }
+    json_path = os.path.join(logs_dir, stem + ".json")
+    with open(json_path, "w") as out:
+        json.dump(record, out, indent=2)
+        out.write("\n")
+    print(f"run-log: {result}, recorded in {json_path}", file=sys.stderr)
+
+    if status < 0:  # killed by a signal: exit the way make expects
+        signal.signal(-status, signal.SIG_DFL)
+        os.kill(os.getpid(), -status)
+    sys.exit(status)
+
+
+if __name__ == "__main__":
+    main()
