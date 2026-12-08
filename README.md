@@ -158,7 +158,7 @@ mise run build                  # = make build; extra arguments pass on: mise ru
 
 | Task | What it runs |
 |---|---|
-| `mise run deps` | `mise install packer jq gh`, then `scripts/install-deps` (`--dry-run` prints the commands instead) |
+| `mise run deps` | `mise install packer jq gh`, then `scripts/install-deps` (`--dry-run` prints the commands instead; `--virtualbox` adds VirtualBox on Linux) |
 | `mise run doctor` | `scripts/doctor` |
 | `mise run build`, `test`, `all`, `publish`, `clean` | the `make` target of the same name |
 
@@ -179,8 +179,23 @@ package manager:
   on macOS, `vagrant-libvirt` on Linux), and Vagrant's insecure key, which
   the build logs in with.
 
-VirtualBox isn't installed on Linux (distro packages are often older than
-7.1); the script says where to get it.
+VirtualBox is optional on Linux, so it's installed only when asked for:
+`mise run deps --virtualbox` (or `PROVIDERS="libvirt virtualbox"`). On
+Debian/Ubuntu (amd64), it comes from Oracle's apt repository, with the
+running kernel's headers for its `vboxdrv` driver; distro packages lag
+behind. Elsewhere, the script points to the download page. Rocky Linux and
+AlmaLinux need VirtualBox 7.2.18 or later, whose Guest Additions build for
+the EL 10.3 kernel.
+
+With VirtualBox installed, the script also sets
+`options kvm enable_virt_at_load=0` in `/etc/modprobe.d/kvm-virtualbox.conf`
+and reloads KVM if no KVM VM is running. KVM and VirtualBox both need the
+CPU's VT-x/AMD-V, and only one can hold it at a time. Since Linux 6.12, KVM
+takes it as soon as its module loads, so VirtualBox VMs fail to start with
+`VERR_VMX_IN_VMX_ROOT_MODE` even when no KVM VM runs. With the setting off,
+KVM holds VT-x only while a KVM VM runs, and the two take turns, as
+`make build` does: QEMU builds the image, then VirtualBox adds the Guest
+Additions. They still can't run VMs at the same time.
 
 `scripts/doctor` is read-only. It checks:
 
@@ -194,8 +209,9 @@ VirtualBox isn't installed on Linux (distro packages are often older than
 - Vagrant 2.4+, its insecure key, and the plugin `make test` uses:
   `vagrant-qemu` on macOS, or `vagrant-libvirt` plus access to libvirt and
   its `default` storage pool on Linux;
-- VirtualBox 7.1+ where the distro builds a VirtualBox box
-  (`PROVIDERS=libvirt mise run doctor` skips it);
+- VirtualBox 7.1+ where the distro builds a VirtualBox box (7.2.18+ for
+  Rocky Linux and AlmaLinux), and on Linux, that KVM doesn't hold VT-x while
+  idle (`PROVIDERS=libvirt mise run doctor` skips these);
 - `gh` signed in (a warning only: just `make publish` needs it), and free
   disk space.
 

@@ -9,13 +9,15 @@
 # for the doctor: PROVIDERS=libvirt skips VirtualBox.
 #
 #   --dry-run, -n   print the commands instead of running them
+#   --virtualbox    also install VirtualBox where it is optional (Linux)
 #
 # Supported: macOS with Homebrew; Debian/Ubuntu (apt), Arch (pacman) and
 # Fedora (dnf), with sudo. Other platforms get the doctor's advice instead.
+# VirtualBox on Linux: Debian/Ubuntu on amd64 only, from Oracle's repository.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/doctor-lib.sh"
 
-DRY_RUN=0 NOTES=() NO_VAGRANT=0
+DRY_RUN=0 NOTES=() NO_VAGRANT=0 WITH_VBOX=0
 # The distro's scripts/install-deps, for --help (it cds before calling main).
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 # Print a command, then run it (unless --dry-run). Arguments are one command;
@@ -27,8 +29,8 @@ later()  { NOTES+=("$1"); }
 uniq_words() { printf '%s\n' "$@" | awk 'NF && !seen[$0]++' | tr '\n' ' '; }
 
 # Does this distro build a VirtualBox box here? required, optional or none,
-# as in the doctor: PROVIDERS overrides, and Linux hosts get none (distro
-# VirtualBox packages are often older than 7.1).
+# as in the doctor: PROVIDERS overrides, and --virtualbox makes optional
+# required (installs it).
 virtualbox_need() {
   local need=$VIRTUALBOX
   case " ${PROVIDERS:-} " in
@@ -36,11 +38,12 @@ virtualbox_need() {
     "  ")             ;;
     *)                need=none ;;
   esac
+  [ "$WITH_VBOX" = 1 ] && [ "$need" = optional ] && need=required
   echo "$need"
 }
 
 virtualbox_ok() {
-  have VBoxManage && at_least "$(version_of "$(VBoxManage --version 2>/dev/null)")" 7.1
+  have VBoxManage && at_least "$(virtualbox_version)" "$VIRTUALBOX_MIN"
 }
 
 deps_macos() {
@@ -63,7 +66,9 @@ deps_macos() {
 
   vb=$(virtualbox_need)
   if [ "$vb" = none ]; then :
-  elif virtualbox_ok; then ok "VirtualBox 7.1+ already installed"
+  elif virtualbox_ok; then ok "VirtualBox $(virtualbox_version) already installed"
+  elif [ "$vb" = required ] && have VBoxManage; then
+    run brew upgrade --cask virtualbox
   elif [ "$vb" = required ]; then
     run brew install --cask virtualbox
     later "VirtualBox: allow its system extension if macOS asks (System Settings > Privacy & Security)"
@@ -73,10 +78,7 @@ deps_macos() {
 }
 
 deps_linux() {
-  local pkgs q fw vb
-  vb=$(virtualbox_need)
-  [ "$vb" = none ] || later "VirtualBox is not installed on Linux (distro packages are often older than 7.1); install 7.1+ from https://www.virtualbox.org/wiki/Linux_Downloads for the virtualbox box, or build with PROVIDERS=libvirt"
-
+  local pkgs q fw
   section "System packages ($PKG)"
   if ! have sudo && [ "$(id -u)" != 0 ]; then
     fail "sudo not found"; later "install sudo, or run this as root"; return 1
@@ -144,6 +146,81 @@ deps_linux() {
     run $SUDO usermod -aG "$groups" "$USER"
     later "log out and back in (or reboot) so the new $groups group membership applies"
   fi
+
+  deps_virtualbox_linux
+}
+
+# VirtualBox on Linux, where the distro builds that box. Debian/Ubuntu on
+# amd64 get it from Oracle's apt repository (distro packages lag behind);
+# elsewhere, the download page. It builds its kernel driver (vboxdrv) for
+# the running kernel, so it needs that kernel's headers.
+deps_virtualbox_linux() {
+  local vb hdr
+  vb=$(virtualbox_need)
+  [ "$vb" = none ] && return
+  section "VirtualBox"
+  if virtualbox_ok; then
+    ok "VirtualBox $(virtualbox_version) already installed"
+  elif [ "$vb" = optional ]; then
+    if have VBoxManage; then
+      warn "VirtualBox $(virtualbox_version) is older than $VIRTUALBOX_MIN${VIRTUALBOX_MIN_WHY:+ ($VIRTUALBOX_MIN_WHY)}"
+    fi
+    later "optional, for the virtualbox box: mise run deps --virtualbox   # or scripts/install-deps --virtualbox"
+    return
+  elif [ "$PKG" = apt ] && [ "$HOST_ARCH" = amd64 ]; then
+    run_sh "curl -fsSL https://www.virtualbox.org/download/oracle_vbox_2016.asc | $SUDO gpg --dearmor --yes -o /usr/share/keyrings/oracle-virtualbox-2016.gpg"
+    run_sh "echo \"deb [arch=amd64 signed-by=/usr/share/keyrings/oracle-virtualbox-2016.gpg] https://download.virtualbox.org/virtualbox/debian \$(. /etc/os-release; echo \"\${UBUNTU_CODENAME:-\$VERSION_CODENAME}\") contrib\" | $SUDO tee /etc/apt/sources.list.d/virtualbox.list >/dev/null"
+    run $SUDO apt-get update
+    # Headers for the running kernel, when the distro has them (a custom
+    # kernel may not; vboxdrv then has to be built by hand).
+    hdr=linux-headers-$(uname -r)
+    apt-cache show "$hdr" >/dev/null 2>&1 || hdr=
+    run $SUDO apt-get install -y $hdr "virtualbox-$VBOX_SERIES"
+    if [ "$DRY_RUN" = 0 ]; then
+      if ! virtualbox_ok; then
+        fail "VirtualBox $VIRTUALBOX_MIN or later is still not installed"
+        later "install VirtualBox $VIRTUALBOX_MIN+ from https://www.virtualbox.org/wiki/Linux_Downloads"
+      elif ! grep -q '^vboxdrv ' /proc/modules; then
+        warn "VirtualBox's kernel driver (vboxdrv) is not loaded"
+        later "build and load vboxdrv for this kernel: sudo /sbin/vboxconfig   # with Secure Boot on, it must be signed first"
+      fi
+    fi
+  else
+    fail "no VirtualBox installer here for $PLATFORM"
+    later "install VirtualBox $VIRTUALBOX_MIN+ from https://www.virtualbox.org/wiki/Linux_Downloads, then run this again"
+    return
+  fi
+  deps_kvm_for_virtualbox
+}
+
+# KVM and VirtualBox both need the CPU's VT-x/AMD-V, and only one can hold
+# it at a time. Since Linux 6.12, KVM takes it as soon as its module loads
+# (kvm.enable_virt_at_load=Y), so VirtualBox VMs fail to start with
+# VERR_VMX_IN_VMX_ROOT_MODE even when no KVM VM runs. With it off, KVM takes
+# VT-x only while a KVM VM runs, and the two take turns, as make build does
+# (QEMU builds the image, then VirtualBox adds the Guest Additions).
+deps_kvm_for_virtualbox() {
+  local live mod
+  if ! modinfo -p kvm 2>/dev/null | grep -q '^enable_virt_at_load:'; then
+    ok "KVM takes VT-x only while a KVM VM runs (this kernel has no enable_virt_at_load)"
+    return
+  fi
+  if kvm_virt_at_load_off_conf; then
+    ok "KVM set to take VT-x only while a KVM VM runs (enable_virt_at_load=0)"
+  else
+    run_sh "echo 'options kvm enable_virt_at_load=0' | $SUDO tee $KVM_VBOX_CONF >/dev/null"
+  fi
+  # The setting applies when the kvm module loads again.
+  live=$(cat /sys/module/kvm/parameters/enable_virt_at_load 2>/dev/null)
+  [ "$live" = Y ] || return 0
+  mod=$(kvm_vendor_module)
+  if [ -n "$mod" ] && [ "$(cat "/sys/module/$mod/refcnt" 2>/dev/null)" = 0 ] \
+    && run_sh "$SUDO modprobe -r $mod kvm && $SUDO modprobe $mod"; then
+    [ "$DRY_RUN" = 1 ] || ok "KVM reloaded with enable_virt_at_load=0"
+  else
+    warn "KVM is in use (a KVM VM is running), so the setting applies after it stops"
+    later "stop the running QEMU/libvirt VMs, then: sudo modprobe -r ${mod:-kvm_intel} kvm && sudo modprobe ${mod:-kvm_intel}   # or reboot"
+  fi
 }
 
 deps_vagrant() {
@@ -173,6 +250,7 @@ install_deps_main() {
   while [ $# -gt 0 ]; do
     case $1 in
       -n|--dry-run) DRY_RUN=1 ;;
+      --virtualbox) WITH_VBOX=1 ;;
       -h|--help) sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p;}' "$SELF"; return 0 ;;
       *) echo "unknown option: $1" >&2; return 2 ;;
     esac

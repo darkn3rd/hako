@@ -45,6 +45,12 @@ with Homebrew:
 brew upgrade --cask virtualbox
 ```
 
+On Debian/Ubuntu, this installs or upgrades it from Oracle's apt repository:
+
+```bash
+mise run deps --virtualbox
+```
+
 To build only the VirtualBox box from a libvirt image you already have, pass
 that image's version:
 

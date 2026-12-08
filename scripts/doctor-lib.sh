@@ -13,6 +13,9 @@
 #               linux/arm64 linux/amd64
 #   VIRTUALBOX  required (the default PROVIDERS builds it), optional (built
 #               only when VBoxManage is installed) or none (libvirt only)
+#   VIRTUALBOX_MIN, VIRTUALBOX_MIN_WHY
+#               (optional) the oldest VirtualBox the box builds with, and
+#               why; 7.1 when unset
 #   EXTRA_TOOLS more commands the build needs, e.g. curl
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
@@ -61,6 +64,29 @@ at_least() {
       if (x[i] + 0 < y[i] + 0) exit 1
     }
     exit 0 }'
+}
+
+# --- VirtualBox and KVM ------------------------------------------------------
+
+# 7.1 is the first with Apple Silicon support and createvm
+# --platform-architecture; a distro's requirements.sh may ask for more.
+VIRTUALBOX_MIN=${VIRTUALBOX_MIN:-7.1}
+# The series install-deps installs from Oracle's apt repository.
+VBOX_SERIES=7.2
+# Where install-deps turns off kvm.enable_virt_at_load (see
+# deps_kvm_for_virtualbox in install-deps-lib.sh).
+KVM_VBOX_CONF=/etc/modprobe.d/kvm-virtualbox.conf
+
+virtualbox_version() { version_of "$(VBoxManage --version 2>/dev/null)"; }
+# Is enable_virt_at_load turned off in /etc/modprobe.d (by us or anyone)?
+kvm_virt_at_load_off_conf() {
+  grep -Eqs '^[[:space:]]*options[[:space:]]+kvm[[:space:]].*enable_virt_at_load=(0|n|N)\b' \
+    /etc/modprobe.d/*.conf
+}
+# The loaded vendor module, kvm_intel or kvm_amd (empty if neither).
+kvm_vendor_module() {
+  local m
+  for m in kvm_intel kvm_amd; do [ -d "/sys/module/$m" ] && { echo "$m"; return; }; done
 }
 
 # --- platform ---------------------------------------------------------------
@@ -131,7 +157,9 @@ install_hint() {
     brew:packer)     echo "brew install hashicorp/tap/packer" ;;
     brew:qemu|brew:qemu-img|brew:firmware) echo "brew install qemu" ;;
     brew:vagrant)    echo "brew install --cask hashicorp/tap/hashicorp-vagrant" ;;
-    brew:virtualbox) echo "brew install --cask virtualbox   # 7.1 or later" ;;
+    brew:virtualbox)
+      if have VBoxManage; then echo "brew upgrade --cask virtualbox   # $VIRTUALBOX_MIN or later"
+      else echo "brew install --cask virtualbox   # $VIRTUALBOX_MIN or later"; fi ;;
     brew:gh)         echo "brew install gh" ;;
     brew:*)          echo "brew install $1" ;;
 
@@ -143,7 +171,14 @@ install_hint() {
     apt:iso)         echo "sudo apt-get install xorriso" ;;
     apt:libvirt)     echo "sudo apt-get install libvirt-daemon-system libvirt-clients" ;;
     apt:libvirt-dev) echo "sudo apt-get install libvirt-dev ruby-dev build-essential" ;;
-    apt:virtualbox)  echo "sudo apt-get install virtualbox   # or 7.1+ from https://www.virtualbox.org/wiki/Linux_Downloads" ;;
+    apt:virtualbox)
+      if [ "$HOST_ARCH" = amd64 ]; then
+        if have mise && [ -f mise.toml ]; then echo "mise run deps --virtualbox   # VirtualBox $VBOX_SERIES from Oracle's apt repository"
+        else echo "scripts/install-deps --virtualbox   # VirtualBox $VBOX_SERIES from Oracle's apt repository"; fi
+      else
+        echo "install VirtualBox $VIRTUALBOX_MIN+ from https://www.virtualbox.org/wiki/Linux_Downloads"
+      fi ;;
+    *:virtualbox)    echo "install VirtualBox $VIRTUALBOX_MIN+ from https://www.virtualbox.org/wiki/Linux_Downloads" ;;
     apt:*)           echo "sudo apt-get install $1" ;;
 
     pacman:vagrant)  echo "install vagrant from the AUR (it is not in Arch's repositories) or https://developer.hashicorp.com/vagrant/install" ;;
@@ -164,7 +199,6 @@ install_hint() {
     dnf:iso)         echo "sudo dnf install xorriso" ;;
     dnf:libvirt)     echo "sudo dnf install libvirt && sudo systemctl enable --now libvirtd" ;;
     dnf:libvirt-dev) echo "sudo dnf install libvirt-devel ruby-devel gcc make" ;;
-    dnf:virtualbox)  echo "install VirtualBox 7.1+ from https://www.virtualbox.org/wiki/Linux_Downloads" ;;
     dnf:*)           echo "sudo dnf install $1" ;;
 
     zypper:qemu)     echo "sudo zypper install qemu" ;;
@@ -395,13 +429,13 @@ check_virtualbox() {
   [ "$need" = none ] && return
   section "VirtualBox"
   if have VBoxManage; then
-    v=$(version_of "$(VBoxManage --version 2>/dev/null)")
-    if at_least "$v" 7.1; then ok "VirtualBox $v"
+    v=$(virtualbox_version)
+    if at_least "$v" "$VIRTUALBOX_MIN"; then ok "VirtualBox $v"
     else
-      # 7.1 is the first with Apple Silicon support and createvm --platform-architecture.
-      fail "VirtualBox $v (need 7.1 or later)"
+      fail "VirtualBox $v (need $VIRTUALBOX_MIN or later${VIRTUALBOX_MIN_WHY:+: $VIRTUALBOX_MIN_WHY})"
       fix "$(install_hint virtualbox)"
     fi
+    [ "$HOST_OS" = linux ] && check_kvm_for_virtualbox
   elif [ "$need" = required ]; then
     fail "VBoxManage not found (the default build includes the virtualbox box)"
     fix "$(install_hint virtualbox)"
@@ -410,6 +444,22 @@ check_virtualbox() {
     warn "VBoxManage not found: only the libvirt box will be built"
     fix "$(install_hint virtualbox)   # optional, for the virtualbox box"
   fi
+}
+
+# On Linux, KVM must not hold VT-x while it is idle, or VirtualBox VMs
+# cannot start (see deps_kvm_for_virtualbox in install-deps-lib.sh).
+check_kvm_for_virtualbox() {
+  local live mod
+  live=$(cat /sys/module/kvm/parameters/enable_virt_at_load 2>/dev/null)
+  mod=$(kvm_vendor_module); mod=${mod:-kvm_intel}
+  case $live in
+    N) ok "KVM takes VT-x only while a KVM VM runs, so VirtualBox can run between them" ;;
+    Y)
+      fail "KVM holds VT-x while its module is loaded (kvm.enable_virt_at_load=Y), so VirtualBox VMs cannot start"
+      kvm_virt_at_load_off_conf || fix "echo 'options kvm enable_virt_at_load=0' | sudo tee $KVM_VBOX_CONF"
+      fix "sudo modprobe -r $mod kvm && sudo modprobe $mod   # with no QEMU/libvirt VM running; or reboot" ;;
+    *) ;;  # kvm not loaded, or a kernel before 6.12: KVM takes VT-x per VM
+  esac
 }
 
 check_publish() {
