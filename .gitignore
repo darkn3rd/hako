@@ -30,6 +30,7 @@ build-*.out
 # Generated example Vagrantfiles (<distro>/scripts/fixtures)
 */fixtures/
 
-# Run records: output and JSON of each make build/test/fixtures-test
-# (scripts/run-log)
-*/logs/
+# Run records (scripts/run-log): the .json records in <distro>/logs/ are
+# committed; each run's full output (.log) stays local under *.log above,
+# and so does the .facts file of a run that run-log did not finish.
+*/logs/*.facts
