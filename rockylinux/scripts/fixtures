@@ -75,7 +75,11 @@ box_file_for() {
 # skip_reason NAME: print why this machine can't run the fixture and return
 # 0, or return 1 when it can.
 skip_reason() {
-  local provider=${1%-*} mode=${1#*-}
+  local provider=${1%-*} mode=${1#*-} p
+  # The local catalog holds only the PROVIDERS boxes (make local-catalog).
+  p=$(box_provider "$provider")
+  [[ " $PROVIDERS " == *" $p "* ]] ||
+    { echo "PROVIDERS=\"$PROVIDERS\" leaves out the $p box"; return 0; }
   command -v vagrant >/dev/null || { echo "vagrant is not installed"; return 0; }
   [[ $host_arch == "$ARCH" ]] ||
     { echo "ARCH=$ARCH is not this machine's architecture (no emulation)"; return 0; }
