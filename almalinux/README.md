@@ -1,17 +1,12 @@
 # hako/almalinux-10
 
-A Vagrant box built from AlmaLinux's official GenericCloud image. Build, test
+A Vagrant box built from [AlmaLinux](https://almalinux.org/)'s official [GenericCloud image](https://wiki.almalinux.org/cloud/Generic-cloud.html). Build, test
 and publish it from this directory; see the
 [root README](../README.md#almalinux) for how it is built and what it holds.
 
 ## About AlmaLinux
 
-AlmaLinux aims to be ABI (application binary interface) compatible with Red
-Hat Enterprise Linux (RHEL): software and kernel modules built for RHEL should
-run on it. It does not promise to match RHEL bug for bug (see its
-[FAQ](https://wiki.almalinux.org/FAQ)), which leaves it room to differ. One
-example is its extra x86-64-v2 build for older CPUs, which RHEL 10 does not
-support.
+[AlmaLinux](https://almalinux.org/) is a free, community-owned enterprise Linux distribution designed to be a drop-in replacement for Red Hat Enterprise Linux (RHEL). Any software or kernel module built for RHEL will run on AlmaLinux without modification. Unlike distributions that aim for strict bug-for-bug parity (see its [FAQ](https://wiki.almalinux.org/FAQ)), AlmaLinux leaves room to add its own improvements—such as shipping an `x86-64-v2` build in AlmaLinux 10 for older CPUs that RHEL 10 no longer supports.
 
 ## Challenges
 
@@ -29,11 +24,22 @@ modinfo: ERROR: Module vboxsf not found.
 
 Seen with VirtualBox 7.2.14 and guest kernel `6.12.0-264.24.1.el10_3`.
 
-**Cause.** The RHEL 10.3 kernel includes API changes backported from Linux
-6.15 and 6.16, but still reports itself as 6.12. The Guest Additions chose
-their code by kernel version number, so `vboxsf` (shared folders) was compiled
-against the old API. See
-[VirtualBox issue 833](https://github.com/VirtualBox/virtualbox/issues/833).
+**Cause.** In Linux 6.15, the `mkdir` operation in `struct inode_operations`
+changed to return `struct dentry *` instead of `int`. The change came into
+the 6.12 kernel through CentOS Stream 10: `6.12.0-124.el10` does not have it,
+`6.12.0-250.el10` does. The AlmaLinux 10.3 kernel has it, but still reports
+itself as 6.12.
+
+Guest Additions 7.2.14 choose the `mkdir` signature by kernel version alone
+(`#if RTLNX_VER_MIN(6,15,0)`), so on a kernel that says 6.12 they compile the
+old `int` version. `dirops.c:1418` is the line `.mkdir = vbsf_inode_mkdir,`.
+7.2.18 adds a check for the RHEL version (`RTLNX_RHEL_RANGE(10,3, 10,99)`).
+See [VirtualBox issue 833](https://github.com/VirtualBox/virtualbox/issues/833).
+
+**Rocky Linux.** On an Apple Silicon Mac, the Rocky Linux box built, with
+`vboxsf` working, on the VirtualBox installed before this failure; VirtualBox
+was upgraded only after the AlmaLinux build failed. Why Rocky Linux was not
+affected there is not known yet.
 
 **Fix.** Upgrade VirtualBox on the build host to 7.2.18 or later, whose
 [changelog](https://www.virtualbox.org/wiki/Changelog-7.2) lists support for
