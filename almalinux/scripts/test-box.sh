@@ -15,6 +15,7 @@ box=hako/almalinux-10
 provider=$1 catalog_url=$2 version=$3
 # Vendored from moby/moby (see third_party/moby/README.md).
 check_config=$(cd "$(dirname "$0")/../../third_party/moby" && pwd)/check-config.sh
+guest_facts=$(cat "$(dirname "$0")/guest-facts.sh")
 # Runs as root in the guest, only for the Docker test.
 # (Docker's repository for CentOS/RHEL, which serves RHEL rebuilds.)
 docker_install='curl -fsSL -o /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/centos/docker-ce.repo && dnf -y -q install docker-ce docker-ce-cli containerd.io'
@@ -72,7 +73,8 @@ VF
 
 start=$(date +%s)
 vagrant up --provider "$vagrant_provider"
-echo "vagrant up took $(( $(date +%s) - start ))s"
+up_seconds=$(( $(date +%s) - start ))
+echo "vagrant up took ${up_seconds}s"
 
 # Wait until systemd reports the boot as finished.
 for _ in $(seq 1 30); do
@@ -97,6 +99,11 @@ if [[ -z $total || $seconds == 0.0 ]]; then
   exit 1
 fi
 echo "boot time: ${seconds}s (limit ${max_boot}s)"
+
+# Facts for scripts/run-log (make test records them): what the guest booted
+# with, printed before the checks so a failed run has them too.
+echo "hako-fact: vagrant_up_s=$up_seconds"
+vagrant ssh -c "$guest_facts" || true
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"

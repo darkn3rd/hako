@@ -9,10 +9,14 @@ KEY=VALUE pairs (distro, arch, box_version, provider, ...) are stored as
 given under "run". The command's output still goes to the terminal, and
 run-log exits with the command's status, so make behaves as without it.
 
-The command can add facts it learns, such as the guest's kernel, by
-appending KEY=VALUE lines to the file named by $HAKO_RUN_FACTS; they are
-stored under "guest". run-log itself adds the host (OS, CPU) and the
-versions of the tools a build or test uses.
+The command reports facts it learns, such as the guest's kernel, by
+printing lines "hako-fact: KEY=VALUE", on the host or in the guest (Packer's
+"==> source: " prefix is allowed); they are stored under "facts", the last
+one winning. run-log itself adds the host (OS, CPU) and the versions of the
+tools a build or test uses.
+
+Under make -n, which still runs recipe lines that call $(MAKE), run-log
+runs the command without recording anything.
 """
 
 import datetime
@@ -45,6 +49,21 @@ def parse_args(argv):
             sys.exit(f"run-log: not KEY=VALUE: {pair!r}")
         run[key] = value
     return logs_dir, target, label, run, command
+
+
+def make_dry_run():
+    """True under make -n. GNU make puts its one-letter flags in MAKEFLAGS
+    as a leading cluster ("n", "sn") or, after a long option, as a word of
+    their own ("--no-print-directory -n"); variable assignments follow."""
+    for i, word in enumerate(os.environ.get("MAKEFLAGS", "").split()):
+        if word == "--" or ("=" in word and not word.startswith("-")):
+            break  # variable assignments from here on
+        if word.startswith("--"):
+            continue
+        letters = word[1:] if word.startswith("-") else (word if i == 0 else "")
+        if letters.isalpha() and "n" in letters:
+            return True
+    return False
 
 
 def output(*cmd):
@@ -117,22 +136,26 @@ def repo_info():
             "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
-def read_facts(path):
+# A fact line, optionally behind Packer's "==> source: " or "    source: "
+# prefix. Anchored at the start, so a shell trace ("+ echo 'hako-fact: ...'")
+# is not taken for one.
+FACT = re.compile(rb"^(?:==> \S+: |\s+\S+: )?hako-fact: ([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*$")
+
+
+def read_facts(log_path):
     facts = {}
-    try:
-        for line in open(path):
-            key, eq, value = line.rstrip("\r\n").partition("=")
-            if eq and key:
-                facts[key] = value
-    except OSError:
-        pass
+    with open(log_path, "rb") as log:
+        for line in log:
+            match = FACT.match(line.replace(b"\r", b""))
+            if match:
+                facts[match.group(1).decode()] = match.group(2).decode(errors="replace")
     return facts
 
 
-def run_teed(command, log_path, env):
+def run_teed(command, log_path):
     """Run command, copying its output to the terminal and to log_path."""
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         # Ctrl-C reaches the command too (same process group): wait for it to
         # stop, then record the run as interrupted.
         interrupted = False
@@ -156,27 +179,21 @@ def run_teed(command, log_path, env):
 
 def main():
     logs_dir, target, label, run, command = parse_args(sys.argv[1:])
+    if make_dry_run():
+        os.execvp(command[0], command)
     os.makedirs(logs_dir, exist_ok=True)
 
     started = datetime.datetime.now(datetime.timezone.utc)
     stem = f"{started:%Y%m%dT%H%M%SZ}-{target}-{label}"
     log_path = os.path.join(logs_dir, stem + ".log")
-    facts_path = os.path.join(logs_dir, stem + ".facts")
-    env = dict(os.environ, HAKO_RUN_FACTS=os.path.abspath(facts_path))
 
     t0 = time.monotonic()
     try:
-        status, interrupted = run_teed(command, log_path, env)
+        status, interrupted = run_teed(command, log_path)
     except OSError as err:
         print(f"run-log: cannot run {command[0]}: {err}", file=sys.stderr)
         status, interrupted = 127, False
     duration = round(time.monotonic() - t0, 1)
-
-    guest = read_facts(facts_path)
-    try:
-        os.remove(facts_path)
-    except OSError:
-        pass
 
     if interrupted:
         result = "interrupted"
@@ -193,7 +210,7 @@ def main():
         "command": command,
         "log": os.path.basename(log_path),
         "run": run,
-        "guest": guest,
+        "facts": read_facts(log_path),
         "host": host_info(),
         "tools": tool_versions(),
         "repo": repo_info(),

@@ -9,6 +9,10 @@
 #   scripts/fixtures gen  [NAME...]    # write fixtures/NAME/Vagrantfile, run nothing
 #   scripts/fixtures test [NAME...]    # gen, vagrant up, check, reload, check, destroy
 #
+# test records each fixture's run in logs/ with ../scripts/run-log (result,
+# versions, host and guest facts), running "scripts/fixtures run NAME" under
+# it for one fixture.
+#
 # NAME is PROVIDER-MODE: qemu-bios, qemu-uefi, libvirt-bios, libvirt-uefi,
 # virtualbox-bios, virtualbox-uefi. The amd64 disk is a hybrid BIOS/UEFI
 # disk (as in the GenericCloud image it is built from), so every provider
@@ -42,6 +46,8 @@ eval "$env_out"
 
 box=$BOX
 catalog=$root/$LOCAL_CATALOG
+run_log=$(dirname "$root")/scripts/run-log
+guest_facts=$(cat "$here/guest-facts.sh")
 
 # UEFI firmware: the Makefile finds the code/vars pair on Linux; on a Mac
 # Homebrew's QEMU keeps them in QEMU_SHARE.
@@ -234,9 +240,8 @@ if [ "$provider" = virtualbox ]; then
 fi
 systemd-analyze time | head -1'
 
-# run_fixture NAME: boot, check, reload, check. The caller runs it in a
-# subshell with the output in a log. That subshell is an `if` condition, where
-# bash ignores set -e, so every step that can fail ends the run itself.
+# run_fixture NAME: boot, check, reload, check. Every step that can fail ends
+# the run itself, so it does not depend on set -e.
 run_fixture() {
   local name=$1 provider=${1%-*} want=${1#*-}
   cd "$fixtures/$name" || exit 1
@@ -244,6 +249,8 @@ run_fixture() {
   vagrant destroy -f >/dev/null 2>&1 || true
   rm -rf .vagrant
   vagrant up --provider "$provider" || exit 1
+  # Facts for run-log, before the checks so a failed run has them too.
+  vagrant ssh -c "$guest_facts" || true
   vagrant ssh -c "want=$want provider=$provider; $guest_script" || exit 1
   # The second boot must work too: UEFI boots from empty variables each time.
   vagrant reload || exit 1
@@ -303,11 +310,17 @@ cmd_test() {
   for p in $box_providers; do drop_cached_box "$box" "$VERSION" "$p"; done
   [[ -z $need_libvirt ]] || drop_stale_libvirt_volumes "$box" "$VERSION"
 
+  local provider accel
   for n in $runnable; do
     write_fixture "$n"
     log=$fixtures/$n/test.log
+    provider=${n%-*}
+    accel=$ACCEL; [[ $provider == virtualbox ]] && accel=virtualbox
     printf 'RUN  %s ...\n' "$n"
-    if ( run_fixture "$n" ) > "$log" 2>&1; then
+    if "$run_log" "$root/logs" fixtures-test "$n" distro="$OS" os_version="$OS_VERSION" \
+         arch="$ARCH" box_version="$VERSION" provider="$(box_provider "$provider")" \
+         vagrant_provider="$provider" accel="$accel" firmware_expected="${n#*-}" \
+         -- "$0" run "$n" > "$log" 2>&1; then
       echo "PASS $n: $(grep -a -m1 '^boot mode:' "$log"), $(grep -a 'Startup finished' "$log" | tail -1 | sed 's/.*= //')" | tr -d '\r'
       pass="$pass $n"
     else
@@ -325,5 +338,6 @@ case ${1:-} in
   list) shift; cmd_list "$@" ;;
   gen)  shift; cmd_gen "$@" ;;
   test) shift; cmd_test "$@" ;;
+  run)  [[ $# -eq 2 ]] || die "usage: scripts/fixtures run NAME"; run_fixture "$2" ;;
   *) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac

@@ -31,6 +31,4 @@ build-*.out
 */fixtures/
 
 # Run records (scripts/run-log): the .json records in <distro>/logs/ are
-# committed; each run's full output (.log) stays local under *.log above,
-# and so does the .facts file of a run that run-log did not finish.
-*/logs/*.facts
+# committed; each run's full output (.log) stays local under *.log above.

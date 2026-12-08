@@ -12,6 +12,10 @@
 # VERSION is a date (YYYY.MM.DD). make build uses today's; test, fixtures and
 # publish use the newest box in boxes/. Pass VERSION=... for another one.
 #
+# make build, test and fixtures-test record each run in logs/: a .json with
+# the result, versions, host and guest facts (committed), and the full output
+# in a .log (not committed). See ../scripts/run-log.
+#
 # arm64 and amd64, each built natively (never emulated) from Rocky Linux's
 # GenericCloud Base image for that architecture. Rocky 10's x86_64 build
 # needs an x86-64-v3 CPU (Haswell or newer, with AVX2).
@@ -121,7 +125,8 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var ar
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt build-virtualbox test need-box local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox build-libvirt-run build-virtualbox-run \
+        test need-box local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -148,7 +153,13 @@ init: preflight
 
 build: init $(addprefix build-,$(PROVIDERS))
 
+# Each build runs its -run target under run-log, which records it. VERSION is
+# passed on because the -run targets are not in BUILD_GOALS.
 build-libvirt:
+	@$(call run_log,build,libvirt,provider=libvirt accel=$(ACCEL)) \
+	  $(MAKE) --no-print-directory build-libvirt-run VERSION=$(VERSION)
+
+build-libvirt-run:
 	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
@@ -159,6 +170,10 @@ build-libvirt:
 # OVF, then let Packer add the Guest Additions. (The cloud image variables
 # are required by the template but unused by this source.)
 build-virtualbox: $(LIBVIRT_IMAGE)
+	@$(call run_log,build,virtualbox,provider=virtualbox accel=virtualbox) \
+	  $(MAKE) --no-print-directory build-virtualbox-run VERSION=$(VERSION)
+
+build-virtualbox-run:
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) \
 	  -var cloud_image_url=unused -var cloud_image_checksum=none .
@@ -206,6 +221,7 @@ fixtures-list:
 fixtures-env:
 	@printf "%s='%s'\n" \
 	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  OS "$(OS)" OS_VERSION "$(OS_VERSION)" ACCEL "$(ACCEL)" \
 	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
 	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
 	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \

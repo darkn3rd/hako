@@ -15,6 +15,7 @@ box=hako/rockylinux-10
 provider=$1 catalog_url=$2 version=$3
 # Vendored from moby/moby (see third_party/moby/README.md).
 check_config=$(cd "$(dirname "$0")/../../third_party/moby" && pwd)/check-config.sh
+guest_facts=$(cat "$(dirname "$0")/guest-facts.sh")
 # Runs as root in the guest, only for the Docker test.
 # (Docker's repository for CentOS/RHEL, as Docker documents for Rocky Linux.)
 docker_install='curl -fsSL -o /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/centos/docker-ce.repo && dnf -y -q install docker-ce docker-ce-cli containerd.io'
@@ -99,19 +100,10 @@ if [[ -z $total || $seconds == 0.0 ]]; then
 fi
 echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
-# For scripts/run-log, when make test runs under it: what the guest booted
-# with, recorded before the checks so a failed run has it too.
-if [[ -n ${HAKO_RUN_FACTS:-} ]]; then
-  {
-    echo "vagrant_up_s=$up_seconds"
-    echo "boot_s=$seconds"
-    vagrant ssh -c 'echo "kernel=$(uname -r)"
-      if [ -d /sys/firmware/efi ]; then echo firmware=uefi; else echo firmware=bios; fi
-      sed -n "s/^IMAGE=/image=/p" /etc/hako-release
-      v=$(/sbin/modinfo -F version vboxsf 2>/dev/null) && echo "guest_additions=$v"
-      true' | tr -d '\r' || true
-  } >> "$HAKO_RUN_FACTS"
-fi
+# Facts for scripts/run-log (make test records them): what the guest booted
+# with, printed before the checks so a failed run has them too.
+echo "hako-fact: vagrant_up_s=$up_seconds"
+vagrant ssh -c "$guest_facts" || true
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"

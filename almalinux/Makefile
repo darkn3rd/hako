@@ -12,6 +12,10 @@
 # VERSION is a date (YYYY.MM.DD). make build uses today's; test, fixtures and
 # publish use the newest box in boxes/. Pass VERSION=... for another one.
 #
+# make build, test and fixtures-test record each run in logs/: a .json with
+# the result, versions, host and guest facts (committed), and the full output
+# in a .log (not committed). See ../scripts/run-log.
+#
 # arm64 and amd64, each built natively (never emulated) from AlmaLinux's
 # GenericCloud image for that architecture. The amd64 box is built for
 # x86-64-v3 (Haswell or newer, with AVX2), like RHEL 10; X86_LEVEL=v2 builds
@@ -117,11 +121,17 @@ LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
+# Records a run in logs/ (output, versions, host and guest facts): see
+# ../scripts/run-log. $(call run_log,TARGET,LABEL,KEY=VALUE ...) COMMAND
+run_log = ../scripts/run-log logs $(1) $(2) distro=$(OS) os_version=$(OS_VERSION) \
+  arch=$(ARCH) box_version=$(VERSION) $(3) --
+
 PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt build-virtualbox test need-box local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox build-libvirt-run build-virtualbox-run \
+        test need-box local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -148,7 +158,13 @@ init: preflight
 
 build: init $(addprefix build-,$(PROVIDERS))
 
+# Each build runs its -run target under run-log, which records it. VERSION is
+# passed on because the -run targets are not in BUILD_GOALS.
 build-libvirt:
+	@$(call run_log,build,libvirt,provider=libvirt accel=$(ACCEL) x86_level=$(X86_LEVEL)) \
+	  $(MAKE) --no-print-directory build-libvirt-run VERSION=$(VERSION)
+
+build-libvirt-run:
 	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH) $(X86_LEVEL)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
@@ -159,6 +175,10 @@ build-libvirt:
 # OVF, then let Packer add the Guest Additions. (The cloud image variables
 # are required by the template but unused by this source.)
 build-virtualbox: $(LIBVIRT_IMAGE)
+	@$(call run_log,build,virtualbox,provider=virtualbox accel=virtualbox) \
+	  $(MAKE) --no-print-directory build-virtualbox-run VERSION=$(VERSION)
+
+build-virtualbox-run:
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) \
 	  -var cloud_image_url=unused -var cloud_image_checksum=none .
@@ -177,7 +197,10 @@ local-catalog: need-box
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
+	@$(foreach p,$(PROVIDERS),$(call run_log,test,$(p),provider=$(p) \
+	  vagrant_provider=$(if $(filter virtualbox,$(p)),virtualbox,$(LIBVIRT_VAGRANT)) \
+	  accel=$(if $(filter virtualbox,$(p)),virtualbox,$(ACCEL)) max_boot=$(MAX_BOOT) \
+	  docker_test=$(DOCKER_TEST)) env MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
 	  LIBVIRT_VAGRANT=$(LIBVIRT_VAGRANT) scripts/test-box.sh $(p) \
 	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
@@ -203,6 +226,7 @@ fixtures-list:
 fixtures-env:
 	@printf "%s='%s'\n" \
 	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  OS "$(OS)" OS_VERSION "$(OS_VERSION)" ACCEL "$(ACCEL)" \
 	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
 	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
 	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
