@@ -8,6 +8,26 @@ and publish it from this directory; see the
 
 [AlmaLinux](https://almalinux.org/) is a free, community-owned enterprise Linux distribution designed to be a drop-in replacement for Red Hat Enterprise Linux (RHEL). Any software or kernel module built for RHEL will run on AlmaLinux without modification. Unlike distributions that aim for strict bug-for-bug parity (see its [FAQ](https://wiki.almalinux.org/FAQ)), AlmaLinux leaves room to add its own improvements—such as shipping an `x86-64-v2` build in AlmaLinux 10 for older CPUs that RHEL 10 no longer supports.
 
+## Tested
+
+| Host | Arch | Provider | Boot modes | `make test` | Fixtures |
+|---|---|---|---|---|---|
+| macOS, Apple Silicon | arm64 | vagrant-qemu | UEFI | passes, boot 5.0 s | `qemu-uefi` passes (4.4 s) |
+| macOS, Apple Silicon | arm64 | VirtualBox | UEFI | passes, boot 11.1 s | `virtualbox-uefi` passes (11.3 s) |
+| macOS, Intel | amd64 | vagrant-qemu | BIOS, UEFI | passes | `qemu-bios`, `qemu-uefi` pass |
+| macOS, Intel | amd64 | VirtualBox | BIOS, UEFI | passes; may need `MAX_BOOT=30` (see below) | `virtualbox-bios`, `virtualbox-uefi` pass |
+| Linux | amd64, arm64 | vagrant-libvirt | — | not tested | not tested |
+
+`make test` includes Docker and fails a boot slower than 15 s (`MAX_BOOT`).
+The arm64 results are from an M1 Max with VirtualBox 7.2.22 and QEMU 11.1.3,
+at commit b09cada (2026-12-08). The amd64 results are from an Intel Core
+i5-1038NG7 with VirtualBox 7.2.22, during the testing for
+[PR 8](https://github.com/darkn3rd/hako/pull/8), which records no boot times.
+
+On the Intel Mac, AlmaLinux on VirtualBox boots close to the 15 s limit (14.7 s,
+15.1 s and 26.1 s in three runs), so `make test` can fail on boot time alone;
+`MAX_BOOT=30` allows for it.
+
 ## Challenges
 
 ### VirtualBox Guest Additions fail to build on AlmaLinux 10.3

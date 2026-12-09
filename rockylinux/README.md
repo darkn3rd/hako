@@ -10,6 +10,22 @@ Rocky Linux aims to be exactly like Red Hat Enterprise Linux (RHEL), known as
 "bug-for-bug" compatibility: it should behave as RHEL does, bugs included. What
 you build and test on Rocky should carry over to RHEL.
 
+## Tested
+
+| Host | Arch | Provider | Boot modes | `make test` | Fixtures |
+|---|---|---|---|---|---|
+| macOS, Apple Silicon | arm64 | vagrant-qemu | UEFI | passes, boot 6.2 s | `qemu-uefi` passes (6.0 s) |
+| macOS, Apple Silicon | arm64 | VirtualBox | UEFI | passes, boot 8.2 s | `virtualbox-uefi` passes (8.2 s) |
+| macOS, Intel | amd64 | vagrant-qemu | BIOS, UEFI | passes | `qemu-bios`, `qemu-uefi` pass |
+| macOS, Intel | amd64 | VirtualBox | BIOS, UEFI | passes | `virtualbox-bios`, `virtualbox-uefi` pass |
+| Linux | amd64, arm64 | vagrant-libvirt | — | not tested | not tested |
+
+`make test` includes Docker and fails a boot slower than 15 s (`MAX_BOOT`).
+The arm64 results are from an M1 Max with VirtualBox 7.2.22 and QEMU 11.1.3,
+at commit b09cada (2026-12-08). The amd64 results are from an Intel Core
+i5-1038NG7 with VirtualBox 7.2.22, during the testing for
+[PR 8](https://github.com/darkn3rd/hako/pull/8), which records no boot times.
+
 ## Challenges
 
 ### QEMU crashes when Packer connects over VNC on an Intel Mac
