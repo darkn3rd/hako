@@ -408,12 +408,14 @@ make publish
 2. Stops if `origin/main` has changes to `ubuntu-26.04.json` that this
    checkout doesn't have, so a stale catalog can't drop entries that another
    Mac published.
-3. Adds this Mac's architecture to the version in `ubuntu-26.04.json`, with
+3. Creates the GitHub release `ubuntu-26.04-v<version>` if needed and
+   uploads the boxes (`gh release upload --clobber`).
+4. Adds this Mac's architecture to the version in `ubuntu-26.04.json`, with
    each provider's release URL
    (`https://github.com/darkn3rd/hako/releases/download/ubuntu-26.04-v<version>/...`)
-   and sha256 checksum. Entries for the other architecture are kept.
-4. Creates the GitHub release `ubuntu-26.04-v<version>` if needed and
-   uploads the boxes (`gh release upload --clobber`).
+   and sha256 checksum. Entries for the other architecture are kept. This
+   comes after the upload, so a failed or interrupted upload leaves the
+   catalog untouched; run `make publish` again to finish.
 5. Rewrites the release notes with `scripts/release-notes.sh`, listing every
    architecture and provider now in the release.
 
