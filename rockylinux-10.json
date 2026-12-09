@@ -6,16 +6,32 @@
       "providers": [
         {
           "name": "libvirt",
-          "architecture": "arm64",
+          "architecture": "amd64",
           "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/rockylinux-10-v2026.12.09/rockylinux-10-2026.12.09-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "3903076a672814e30ec2c03148b8085ff7503e9474477256ca924aaf4a2e9384"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
           "url": "https://github.com/darkn3rd/hako/releases/download/rockylinux-10-v2026.12.09/rockylinux-10-2026.12.09-libvirt-arm64.box",
           "checksum_type": "sha256",
           "checksum": "88e37ab81310b7d546cf31c3b1b23264f0f0c8ebf7f7018c0df7fe5fae130627"
         },
         {
           "name": "virtualbox",
-          "architecture": "arm64",
+          "architecture": "amd64",
           "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/rockylinux-10-v2026.12.09/rockylinux-10-2026.12.09-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "f623a2192e769594e587f96125ed0df2daa73ab08050256964790a5b087d9792"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
           "url": "https://github.com/darkn3rd/hako/releases/download/rockylinux-10-v2026.12.09/rockylinux-10-2026.12.09-virtualbox-arm64.box",
           "checksum_type": "sha256",
           "checksum": "48717eb988ae0d0df3cc509e4d31cb2c16fff2c100275fa3a7d22fae81ed9440"
