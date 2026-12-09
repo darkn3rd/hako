@@ -10,19 +10,24 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt) (new, not yet published) |
+| `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
 emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
-Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), `archlinux.json` and
-`gentoo.json` (each written by that distro's first `make publish`)
+Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), `archlinux.json`,
+`gentoo.json`, `rockylinux-10.json` and `almalinux-10.json` (each written by
+that distro's first `make publish`)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu) and
-[`archlinux/`](archlinux) and [`gentoo/`](gentoo). The rest of this README
-describes the Ubuntu box; see [Arch Linux](#arch-linux) for how that one
-differs, and [gentoo/README.md](gentoo/README.md) for the Gentoo box.
+[`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux) and
+[`almalinux/`](almalinux). The rest of this README describes the Ubuntu box;
+see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux) and
+[AlmaLinux](#almalinux) for how those differ, and
+[gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
 
@@ -153,7 +158,7 @@ mise run build                  # = make build; extra arguments pass on: mise ru
 
 | Task | What it runs |
 |---|---|
-| `mise run deps` | `mise install packer jq gh`, then `scripts/install-deps` (`--dry-run` prints the commands instead) |
+| `mise run deps` | `mise install packer jq gh`, then `scripts/install-deps` (`--dry-run` prints the commands instead; `--virtualbox` adds VirtualBox on Linux) |
 | `mise run doctor` | `scripts/doctor` |
 | `mise run build`, `test`, `all`, `publish`, `clean` | the `make` target of the same name |
 
@@ -174,14 +179,29 @@ package manager:
   on macOS, `vagrant-libvirt` on Linux), and Vagrant's insecure key, which
   the build logs in with.
 
-VirtualBox isn't installed on Linux (distro packages are often older than
-7.1); the script says where to get it.
+VirtualBox is optional on Linux, so it's installed only when asked for:
+`mise run deps --virtualbox` (or `PROVIDERS="libvirt virtualbox"`). On
+Debian/Ubuntu (amd64), it comes from Oracle's apt repository, with the
+running kernel's headers for its `vboxdrv` driver; distro packages lag
+behind. Elsewhere, the script points to the download page. Rocky Linux and
+AlmaLinux need VirtualBox 7.2.18 or later, whose Guest Additions build for
+the EL 10.3 kernel.
+
+With VirtualBox installed, the script also sets
+`options kvm enable_virt_at_load=0` in `/etc/modprobe.d/kvm-virtualbox.conf`
+and reloads KVM if no KVM VM is running. KVM and VirtualBox both need the
+CPU's VT-x/AMD-V, and only one can hold it at a time. Since Linux 6.12, KVM
+takes it as soon as its module loads, so VirtualBox VMs fail to start with
+`VERR_VMX_IN_VMX_ROOT_MODE` even when no KVM VM runs. With the setting off,
+KVM holds VT-x only while a KVM VM runs, and the two take turns, as
+`make build` does: QEMU builds the image, then VirtualBox adds the Guest
+Additions. They still can't run VMs at the same time.
 
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo: macOS or Linux, arm64 or amd64), and that the shell isn't
-  running under Rosetta on Apple Silicon;
+  only; Gentoo, Rocky Linux and AlmaLinux: macOS or Linux, arm64 or amd64),
+  and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
   the host's architecture, `qemu-img`, the UEFI firmware, an ISO tool for
@@ -189,8 +209,9 @@ VirtualBox isn't installed on Linux (distro packages are often older than
 - Vagrant 2.4+, its insecure key, and the plugin `make test` uses:
   `vagrant-qemu` on macOS, or `vagrant-libvirt` plus access to libvirt and
   its `default` storage pool on Linux;
-- VirtualBox 7.1+ where the distro builds a VirtualBox box
-  (`PROVIDERS=libvirt mise run doctor` skips it);
+- VirtualBox 7.1+ where the distro builds a VirtualBox box (7.2.18+ for
+  Rocky Linux and AlmaLinux), and on Linux, that KVM doesn't hold VT-x while
+  idle (`PROVIDERS=libvirt mise run doctor` skips these);
 - `gh` signed in (a warning only: just `make publish` needs it), and free
   disk space.
 
@@ -322,46 +343,55 @@ integration tests of how a user runs it: it writes an example Vagrantfile for
 each provider and boot mode, boots each one this machine can run, and checks
 that the guest came up in the mode the name claims (`/sys/firmware/efi` is
 there for UEFI and absent for BIOS), that sudo works and the system is
-healthy, and that it comes up again after `vagrant reload`. The Vagrantfiles
+healthy, and that it comes up again after `vagrant reload`. The VirtualBox
+fixtures also check the default `/vagrant` shared folder. The Vagrantfiles
 are test fixtures: generated into `<distro>/fixtures/` and not committed.
 
-So far only the Gentoo box has fixtures (`gentoo/scripts/fixtures`); the
-other distros are to follow the same scheme. The fixtures for an amd64 box:
+Gentoo, Rocky Linux and AlmaLinux have fixtures (`<distro>/scripts/fixtures`).
+On amd64 every provider has both modes, because the disks boot either way:
+Gentoo's box is built hybrid BIOS/UEFI, and the Rocky Linux and AlmaLinux
+disks are hybrid as in their GenericCloud images. arm64 is UEFI only. Gentoo
+has no VirtualBox box, so no VirtualBox fixtures.
 
-| Fixture        | Provider        | Boot mode | Needs                                  |
-|----------------|-----------------|-----------|----------------------------------------|
-| `qemu-bios`    | vagrant-qemu    | BIOS      | QEMU, the `vagrant-qemu` plugin        |
-| `qemu-uefi`    | vagrant-qemu    | UEFI      | the above, plus edk2 firmware          |
-| `libvirt-bios` | vagrant-libvirt | BIOS      | Linux, libvirt, `vagrant-libvirt`      |
-| `libvirt-uefi` | vagrant-libvirt | UEFI      | the above, plus OVMF firmware          |
+| Fixture           | Provider        | Boot mode | Needs                                  |
+|-------------------|-----------------|-----------|----------------------------------------|
+| `qemu-bios`       | vagrant-qemu    | BIOS      | amd64; QEMU, the `vagrant-qemu` plugin |
+| `qemu-uefi`       | vagrant-qemu    | UEFI      | QEMU, `vagrant-qemu`; edk2 firmware on amd64 |
+| `libvirt-bios`    | vagrant-libvirt | BIOS      | amd64; Linux, libvirt, `vagrant-libvirt` |
+| `libvirt-uefi`    | vagrant-libvirt | UEFI      | amd64; the above, plus OVMF firmware   |
+| `virtualbox-bios` | VirtualBox      | BIOS      | amd64; VirtualBox                      |
+| `virtualbox-uefi` | VirtualBox      | UEFI      | VirtualBox                             |
 
 ```bash
-cd gentoo                   # the distro directory
+cd rockylinux               # the distro directory
 make fixtures-list          # which fixtures this machine can run, and why not
 make fixtures               # write fixtures/<provider>-<mode>/Vagrantfile, run nothing
 make fixtures-test          # boot, check, reload, check and destroy each
-make fixtures-test FIXTURES="qemu-uefi"      # only some
+make fixtures-test FIXTURES="virtualbox-uefi"   # only some
 ```
 
 - A fixture this machine can't run is skipped with the reason (no plugin, no
-  Linux, no firmware), not failed. The run fails if any fixture fails, or if
-  nothing could run.
+  Linux, no firmware, no box file for that provider), not failed. The run
+  fails if any fixture fails, or if nothing could run.
 - Each fixture has its own directory, because Vagrant keeps its state beside
   the Vagrantfile. To bring one up yourself:
   `cd fixtures/qemu-uefi && vagrant up --provider qemu`. Naming a fixture
   (`scripts/fixtures gen libvirt-uefi`) generates it even if this machine
   can't run it.
-- The fixtures use the box in `boxes/` (through the local catalog that
-  `make test` also builds), so build first.
-- UEFI firmware comes from the same place as the build: Homebrew's QEMU on a
-  Mac, the distro's OVMF on Linux; set `EFI_CODE=` and `EFI_VARS=` to
-  override. An arm64 box is UEFI only, so it has just `qemu-uefi`, where
-  vagrant-qemu attaches the firmware itself.
+- The fixtures use the boxes in `boxes/` (through the local catalog that
+  `make test` also builds), so build first. In `rockylinux/` and
+  `almalinux/`, `make test`, the fixtures and `make publish` take the newest
+  box in `boxes/` for this architecture, and stop with "run make build
+  first" when there is none; `make build` dates a new box today. Pass
+  `VERSION=` to pick another.
+- The VirtualBox box ships set to UEFI; `virtualbox-bios` switches it to
+  BIOS with `vb.customize ["modifyvm", :id, "--firmware", "bios"]`.
+- UEFI firmware for qemu and libvirt comes from the same place as the build:
+  Homebrew's QEMU on a Mac, the distro's OVMF on Linux; set `EFI_CODE=` and
+  `EFI_VARS=` to override. On arm64, vagrant-qemu attaches the firmware itself.
 - On Linux the libvirt fixtures need the `libvirt` group in your session
   (log in again after joining it, or `sg libvirt -c 'make fixtures-test'`);
   without it they are skipped.
-- There are no VirtualBox fixtures yet: they come with the first box that
-  has both fixtures and a VirtualBox box.
 
 Status (Gentoo): on an x86 Linux host all four pass (2026-11-24). On an
 Intel Mac `qemu-bios` and `qemu-uefi` passed before the GRUB text-terminal
@@ -507,6 +537,84 @@ In short:
 cd gentoo && make                       # build, then test (or from the root: make gentoo-all)
 ```
 
+## Rocky Linux
+
+`rockylinux/` builds `hako/rockylinux-10` from Rocky Linux's official
+GenericCloud Base image (`Rocky-10-GenericCloud-Base-10.x-<date>.<arch>.qcow2`:
+XFS, GRUB with BLS, NetworkManager, SELinux enforcing, cloud-init), for the
+same providers as Ubuntu. The differences:
+
+- **arm64 and amd64, on a Mac or a Linux host.** As for Gentoo, the Makefile
+  picks HVF or KVM and the firmware for the host. A Mac builds both providers
+  by default; Linux builds `virtualbox` only when VirtualBox is installed.
+- **x86-64-v3 for amd64.** Rocky 10's x86_64 build needs a Haswell-or-newer
+  CPU (AVX2), on the build host and wherever the box runs.
+- **Image lookup.** `make build` takes the newest dated image and its
+  checksum from Rocky's mirror (`scripts/cloud-image.sh`), so the box records
+  the point release it came from in `/etc/hako-release`. Pin one with
+  `CLOUD_IMAGE_URL=... CLOUD_IMAGE_CHECKSUM=sha256:...`.
+- **Upgraded at build time** with `dnf upgrade`, then rebooted so only the
+  running kernel is kept.
+- **Ready for Docker** with `kernel-modules-extra` installed: the cloud image
+  has only `kernel-modules-core`, and `br_netfilter`, `nft_compat` and the
+  iptables modules Docker loads are in `-extra`.
+- **Networking** has no profile files at all: NetworkManager brings up every
+  ethernet NIC with DHCP on its own ("Wired connection N"), and a profile
+  Vagrant or a cloud-init seed adds takes over its NIC. The build removes
+  the profile cloud-init wrote, which was tied to the build VM's MAC address.
+- **Faster boot.** kdump is disabled (it reserved up to 256 MB of RAM), GRUB
+  doesn't wait, `rngd` is removed, and the box's Vagrantfile gives
+  vagrant-qemu and vagrant-libvirt VMs a virtio RNG. Without one, the kernel
+  gathered boot entropy for about 6 s under HVF, doubling the boot time. A
+  Vagrantfile that sets its own `extra_qemu_args` replaces the box's.
+- **SSH host keys** are regenerated per VM by Rocky's own
+  `sshd-keygen@.service`; no hako unit is needed.
+- **VirtualBox:** RHEL kernels have no `vboxguest`/`vboxsf`, so, as for
+  Ubuntu, the Guest Additions are built from the ISO; `gcc`, `make` and
+  `kernel-devel` stay installed for rebuilds after kernel updates.
+- **Docker** is tested the same way; the test VM installs Docker CE from
+  Docker's CentOS/RHEL repository.
+
+Measured on Apple Silicon (arm64): boot ~5-6 s and `vagrant up` ~20 s with
+vagrant-qemu; boot ~8 s and `vagrant up` ~34 s with VirtualBox. Box files are
+about 0.6 GB (libvirt) and 0.9 GB (virtualbox, which keeps the compiler and
+kernel headers for the Guest Additions).
+
+```bash
+cd rockylinux && make                   # build, then test (or from the root: make rockylinux-all)
+make rockylinux-publish
+```
+
+## AlmaLinux
+
+`almalinux/` builds `hako/almalinux-10` from AlmaLinux's official
+GenericCloud image (`AlmaLinux-10-GenericCloud-10.x-<date>.<arch>.qcow2`, XFS
+root) from [repo.almalinux.org](https://repo.almalinux.org/almalinux/), the
+same way as the [Rocky Linux](#rocky-linux) box: both are RHEL 10 rebuilds,
+so everything listed there applies (`kernel-modules-extra` for Docker, no
+NetworkManager profiles, kdump and `rngd` off, Guest Additions built from the
+ISO, the newest dated image recorded in `/etc/hako-release`). The
+differences:
+
+- **x86-64-v2 option for amd64.** AlmaLinux also builds for x86-64-v2, for
+  x86 CPUs older than Haswell (no AVX2), which Rocky Linux and RHEL 10 don't
+  support. The default amd64 box uses the v3 image, as RHEL does;
+  `make build X86_LEVEL=v2` builds from the v2 image instead (only on the
+  host where the box will run; it isn't published).
+- **The virtio RNG matters even more:** without it, AlmaLinux took 13 s to
+  boot under HVF, waiting for boot entropy; with it, under 5 s.
+- **A smaller image:** the libvirt box is about 0.4 GB (Rocky's is 0.6 GB).
+
+Measured on Apple Silicon (arm64): boot ~4.5-5 s and `vagrant up` ~20 s with
+vagrant-qemu; boot ~11 s and `vagrant up` ~32 s with VirtualBox, which has no
+virtio RNG to offer, so the entropy wait is back. Box files are about 0.4 GB
+(libvirt) and 0.6 GB (virtualbox).
+
+```bash
+cd almalinux && make                    # build, then test (or from the root: make almalinux-all)
+make almalinux-publish
+```
+
 ## Layout
 
 ```
@@ -514,9 +622,13 @@ Makefile               forwards <distro>-<target> to the distro directory
 ubuntu-26.04.json      Ubuntu box catalog (committed, served by GitHub Pages)
 archlinux.json         Arch Linux box catalog (created by the first publish)
 gentoo.json            Gentoo box catalog (created by the first publish)
+rockylinux-10.json     Rocky Linux box catalog (created by the first publish)
+almalinux-10.json      AlmaLinux box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
+rockylinux/            Rocky Linux 10 box (same layout)
+almalinux/             AlmaLinux 10 box (same layout)
 scripts/               doctor-lib.sh and install-deps-lib.sh, shared by every
                        distro's scripts/doctor and scripts/install-deps
 third_party/moby/      Moby's check-config.sh, run by every test script
@@ -531,8 +643,9 @@ Inside each distro directory:
   scripts/             provisioning, catalog, OVF, release notes, test helpers;
                        doctor, install-deps and requirements.sh (mise tasks)
   vagrantfiles/box.rb  Vagrantfile embedded in the boxes
-  fixtures/            Gentoo only: generated example Vagrantfiles per provider
-                       and boot mode (scripts/fixtures; not committed)
+  fixtures/            Gentoo, Rocky Linux and AlmaLinux: generated example
+                       Vagrantfiles per provider and boot mode
+                       (scripts/fixtures; not committed)
 ```
 
 ## Roadmap

@@ -27,5 +27,5 @@ output-*/
 build-*.out
 .vagrant/
 
-# Generated example Vagrantfiles (gentoo/scripts/fixtures)
-gentoo/fixtures/
+# Generated example Vagrantfiles (<distro>/scripts/fixtures)
+*/fixtures/
