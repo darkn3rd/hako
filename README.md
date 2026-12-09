@@ -11,15 +11,15 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt) (new, not yet published) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
-| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
 emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
-Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), `archlinux.json`,
-`gentoo.json`, `rockylinux-10.json` and `almalinux-10.json` (each written by
+Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json), `archlinux.json`,
+`gentoo.json` and `rockylinux-10.json` (each written by
 that distro's first `make publish`)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu) and
