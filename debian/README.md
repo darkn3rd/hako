@@ -76,8 +76,32 @@ other:
 Giving the VM a video card avoids the reset, and so does keeping GRUB off
 gfxterm.
 
-Booting the box's disk directly in QEMU shows it, with `-vga none` and the
-serial port logged to a file:
+**Finding it: a reboot loop, not a hang.** From Vagrant it looks like a
+hang: vagrant-qemu runs QEMU with no screen (`-display none`), and all it
+reports is the timeout. Booting the box's disk directly, with its serial
+port logged to a file, shows more. GRUB's terminal includes `serial`, so it
+writes there. From `debian/`:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1024 -snapshot -drive file=output-libvirt/hako-debian-13-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+(`-snapshot` leaves the image unchanged.) `serial.log` holds nothing but
+GRUB clearing its screen (`ESC[H ESC[J`), over and over: GRUB is starting
+again and again, never reaching `Loading Linux`. Adding `-no-reboot` makes
+QEMU exit when the guest resets instead of restarting it:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1024 -snapshot -no-reboot -drive file=output-libvirt/hako-debian-13-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+QEMU exits within a second, after GRUB clears its screen twice. So the VM
+isn't stuck: GRUB resets it, and it boots into GRUB again, in a loop. A
+reboot loop and a hang look the same from Vagrant; `-no-reboot` tells them
+apart.
+
+Changing one thing at a time then narrows it down, all with `-vga none` and
+the serial log:
 
 | Firmware, GRUB terminal | Result |
 |---|---|
@@ -85,7 +109,8 @@ serial port logged to a file:
 | OVMF (UEFI), `gfxterm serial` | `error: no suitable video mode found.`, then `Loading Linux`, then the login prompt |
 | SeaBIOS, `console serial` | `Loading Linux`, then the login prompt |
 
-With `-vga std` instead, the `gfxterm` image boots under SeaBIOS too.
+With `-vga std` instead of `-vga none`, the `gfxterm` image boots under
+SeaBIOS too.
 
 The Rocky Linux box had the same problem: its cloud image sets `gfxterm`
 alone.
