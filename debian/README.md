@@ -38,24 +38,61 @@ boot timeout. The other fixtures, including `qemu-uefi`, `libvirt-bios` and
 Seen on a Pop!_OS (Ubuntu) host with vagrant-qemu and KVM.
 
 **Cause.** Debian's cloud image sets `GRUB_TERMINAL_OUTPUT="gfxterm serial"`.
-gfxterm is a graphical GRUB screen, and it needs a video adapter to draw on.
-Cloud images assume a VM that has one, but a headless VM may not: vagrant-qemu
-always starts QEMU with `-vga none`. Under UEFI that is fine, because the
-firmware provides a display. Under BIOS (SeaBIOS) there is nothing, and GRUB
-never loads the kernel. libvirt and VirtualBox add a video adapter by
-default, so their BIOS fixtures boot.
+gfxterm is a graphical GRUB screen, and it needs a video adapter. Cloud
+images assume a VM that has one, but a headless VM may not: vagrant-qemu
+always starts QEMU with `-vga none`. What GRUB does then depends on the
+firmware:
 
-Booting the box's disk directly under SeaBIOS shows it. With `-vga none`,
-the serial port gets only GRUB clearing its screen, over and over, and never
-`Loading Linux`. With `-vga std`, it boots normally. With GRUB set to
-`console serial`, it boots with `-vga none` too, to the login prompt.
+- **UEFI:** GRUB finds no display, prints
+  `error: no suitable video mode found.`, drops gfxterm and carries on with
+  the serial terminal. The VM boots.
+- **BIOS (SeaBIOS):** GRUB's video setup resets the VM, with no VGA card or
+  VGA BIOS behind it. The VM restarts, GRUB tries again, and it loops, never
+  loading the kernel.
+
+libvirt and VirtualBox add a video adapter by default, so their BIOS
+fixtures boot.
+
+**BIOS and UEFI video, briefly.** The two firmware types give GRUB graphics
+in different ways, which is why the same image fails under one and not the
+other:
+
+- **BIOS** is the original PC firmware interface; QEMU's BIOS is
+  [SeaBIOS](https://www.seabios.org/). Graphics under BIOS come from a VGA
+  BIOS: a ROM on the video card (SeaVGABIOS for QEMU's cards) that answers
+  BIOS video calls (`int 10h`, with VESA BIOS Extensions for graphics modes).
+  GRUB's BIOS build sets up gfxterm through those calls and the VGA hardware
+  itself (the `vbe` and `vga` modules its `grub.cfg` loads in
+  `load_video`). With `-vga none` there is no card and no VGA BIOS behind
+  those calls, and the VM resets. (Exactly which call trips the reset was
+  not traced.)
+- **UEFI** replaced BIOS; QEMU's UEFI firmware is
+  [OVMF](https://github.com/tianocore/tianocore.github.io/wiki/OVMF), from
+  the EDK II project. Under UEFI, the firmware installs a Graphics Output
+  Protocol (GOP) for each display adapter it drives, and GRUB's UEFI build
+  asks the firmware for one. With no adapter there is none, the lookup simply
+  fails, and GRUB reports `no suitable video mode found` and moves on.
+
+Giving the VM a video card avoids the reset, and so does keeping GRUB off
+gfxterm.
+
+Booting the box's disk directly in QEMU shows it, with `-vga none` and the
+serial port logged to a file:
+
+| Firmware, GRUB terminal | Result |
+|---|---|
+| SeaBIOS, `gfxterm serial` | GRUB clears its screen over and over, never `Loading Linux`. With `-no-reboot`, QEMU exits within a second: the guest reset. |
+| OVMF (UEFI), `gfxterm serial` | `error: no suitable video mode found.`, then `Loading Linux`, then the login prompt |
+| SeaBIOS, `console serial` | `Loading Linux`, then the login prompt |
+
+With `-vga std` instead, the `gfxterm` image boots under SeaBIOS too.
 
 The Rocky Linux box had the same problem: its cloud image sets `gfxterm`
 alone.
 
 **Fix.** `scripts/base.sh` adds `GRUB_TERMINAL_OUTPUT="console serial"` to
 `/etc/default/grub.d/99-hako.cfg`, which sorts after the image's own
-settings, before it runs `update-grub`. The text console works with or
-without a video adapter, under BIOS and UEFI, and the serial terminal stays,
-as in the image. The build stops if `grub.cfg` doesn't end up with
-`terminal_output console serial`.
+settings, before it runs `update-grub`. GRUB then never runs its video setup.
+The text console works with or without a video adapter, under BIOS and UEFI,
+and the serial terminal stays, as in the image. The build stops if
+`grub.cfg` doesn't end up with `terminal_output console serial`.

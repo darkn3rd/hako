@@ -35,9 +35,10 @@ if dpkg -s ifupdown >/dev/null 2>&1; then apt-get -y purge ifupdown; fi
 
 # GRUB: no menu wait, and the text console instead of gfxterm. (grub.d
 # snippets sort after the image's own.) The image sets
-# GRUB_TERMINAL_OUTPUT="gfxterm serial"; a BIOS VM with no video adapter, as
-# vagrant-qemu starts one (-vga none), gives gfxterm nothing to draw on, and
-# GRUB then never loads the kernel. Serial stays, as in the image.
+# GRUB_TERMINAL_OUTPUT="gfxterm serial". In a BIOS VM with no video adapter,
+# as vagrant-qemu starts one (-vga none), GRUB's video setup for gfxterm
+# resets the VM, so it reboots in a loop. (Under UEFI, gfxterm fails cleanly
+# and GRUB carries on.) Serial stays, as in the image.
 install -d /etc/default/grub.d
 printf 'GRUB_TIMEOUT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TERMINAL_OUTPUT="console serial"\n' \
   > /etc/default/grub.d/99-hako.cfg

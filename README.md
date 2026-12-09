@@ -523,8 +523,9 @@ differences from the Ubuntu box:
   timeout is 0.
 - **GRUB on the text console and serial**, not the image's
   `gfxterm serial`. vagrant-qemu starts QEMU with no video adapter
-  (`-vga none`), and under BIOS gfxterm then has nothing to draw on: GRUB
-  never loads the kernel, and `qemu-bios` times out waiting for the boot.
+  (`-vga none`), and under BIOS GRUB's video setup for gfxterm then resets
+  the VM: it reboots in a loop, and `qemu-bios` times out waiting for the
+  boot.
 - **Containers**: `make test` runs Moby's `check-config.sh` and loads
   Docker's kernel modules; Docker itself is not installed.
 
