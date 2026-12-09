@@ -4,7 +4,9 @@
 #   make build                      # libvirt + virtualbox boxes into boxes/
 #   make build PROVIDERS=libvirt    # just one provider
 #   make test                       # vagrant up each box from a local catalog
-#   make publish                    # GitHub release + update ../ubuntu-26.04.json
+#   make fixtures                   # example Vagrantfiles per provider and boot mode
+#   make fixtures-test              # boot each one that this machine can run
+#   make publish                   # GitHub release + update ../ubuntu-26.04.json
 #
 # VERSION defaults to today's date (YYYY.MM.DD). Pass VERSION=... to test or
 # publish a box built on another day.
@@ -34,6 +36,14 @@ endif
 ifndef QEMU_SHARE
 QEMU_SHARE := $(shell brew --prefix 2>/dev/null || echo /opt/homebrew)/share/qemu
 endif
+HOST_OS := $(shell uname -s)
+
+# The boxes are built on a Mac, with QEMU's HVF accelerator (the default of
+# the accelerator variable in packer/variables.pkr.hcl). make fixtures-test
+# boots the libvirt box with vagrant-qemu, and finds the UEFI firmware in
+# QEMU_SHARE; set EFI_CODE= and EFI_VARS= to use other files.
+ACCEL       := hvf
+QEMU_BINARY := $(if $(filter arm64,$(ARCH)),qemu-system-aarch64,qemu-system-x86_64)
 
 # Under Rosetta, an Apple Silicon Mac reports itself as x86_64, so the build
 # would pick amd64 and fail, since boxes are never emulated. Stop early instead.
@@ -51,11 +61,18 @@ LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
+# Records a run in logs/ (output, versions and host facts): see
+# ../scripts/run-log. $(call run_log,TARGET,LABEL,KEY=VALUE ...) COMMAND
+run_log = ../scripts/run-log logs $(1) $(2) distro=$(OS) os_version=$(OS_VERSION) \
+  arch=$(ARCH) box_version=$(VERSION) $(3) --
+
 PACKER_VARS := -var box_version=$(VERSION) -var os_name=$(OS) \
                -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var qemu_share_dir=$(QEMU_SHARE)
 
-.PHONY: all init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean
+.PHONY: all init build build-libvirt build-virtualbox build-libvirt-run build-virtualbox-run \
+        test local-catalog catalog check-size publish clean \
+        fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
 
@@ -64,12 +81,22 @@ init:
 
 build: init $(addprefix build-,$(PROVIDERS))
 
+# Each build runs its -run target under run-log, which records it. VERSION is
+# passed on so the -run target builds the same version, even past midnight.
 build-libvirt:
+	@$(call run_log,build,libvirt,provider=libvirt accel=$(ACCEL)) \
+	  $(MAKE) --no-print-directory build-libvirt-run VERSION=$(VERSION)
+
+build-libvirt-run:
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) .
 
 # Reuses the finished libvirt image (see README): convert it to a VMDK in a
 # VirtualBox OVF, then let Packer add the VirtualBox Guest Additions.
 build-virtualbox: $(LIBVIRT_IMAGE)
+	@$(call run_log,build,virtualbox,provider=virtualbox accel=virtualbox) \
+	  $(MAKE) --no-print-directory build-virtualbox-run VERSION=$(VERSION)
+
+build-virtualbox-run:
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) .
 
@@ -83,8 +110,38 @@ local-catalog:
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
-	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+	@$(foreach p,$(PROVIDERS),$(call run_log,test,$(p),provider=$(p) \
+	  accel=$(if $(filter virtualbox,$(p)),virtualbox,$(ACCEL)) max_boot=$(MAX_BOOT) \
+	  docker_test=$(DOCKER_TEST)) env MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
+	  scripts/test-box.sh $(p) file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+
+# Integration tests, separate from make test (which checks the box itself):
+# generated example Vagrantfiles in fixtures/<provider>-<mode>/, one per way
+# a user runs the box. Name some to act on those only, e.g.
+#   make fixtures-test FIXTURES="qemu-uefi virtualbox-uefi"
+# See scripts/fixtures.
+FIXTURES ?=
+
+# Generate the Vagrantfiles this machine can run, and run nothing.
+fixtures: local-catalog
+	scripts/fixtures gen $(FIXTURES)
+
+# Generate, boot, check, reload, check and destroy each of them.
+fixtures-test: local-catalog
+	scripts/fixtures test $(FIXTURES)
+
+fixtures-list:
+	@scripts/fixtures list
+
+# The settings scripts/fixtures reads (it must not recompute them).
+fixtures-env:
+	@printf "%s='%s'\n" \
+	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  OS "$(OS)" OS_VERSION "$(OS_VERSION)" ACCEL "$(ACCEL)" \
+	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
+	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
+	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
@@ -120,5 +177,5 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import boxes
+	rm -rf output-libvirt output-virtualbox output-vbox-import boxes fixtures
 	rm -f packer-*.log build-*.out
