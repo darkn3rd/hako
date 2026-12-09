@@ -99,8 +99,9 @@ check-size:
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done
 
-# Upload the boxes to the GitHub release $(TAG) (created if needed) and
-# update $(CATALOG). Commit and push the catalog afterwards.
+# Upload the boxes to the GitHub release $(TAG) (created if needed), then
+# update $(CATALOG), so a failed or interrupted upload leaves the catalog
+# untouched. Commit and push the catalog afterwards.
 #
 # Each architecture is published from its own Mac, into the same release and
 # catalog version. So publish first checks that origin/main has no catalog
@@ -111,10 +112,10 @@ publish: check-size
 	@if [ -n "$$(git rev-list HEAD..origin/main -- $(CATALOG))" ]; then \
 	  echo "origin/main has $(CATALOG) changes this checkout lacks; pull first." >&2; exit 1; \
 	fi
-	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
 	gh release view $(TAG) --repo $(REPO) >/dev/null 2>&1 || \
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
+	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
 	scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(OS_VERSION) $(VERSION) | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
