@@ -498,7 +498,9 @@ and `make test` uses vagrant-libvirt, as for Arch Linux.
 
 `debian/` builds `hako/debian-13` (trixie) from Debian's official "generic"
 cloud image (`debian-13-generic-<arch>-<date>-<n>.qcow2`, from the dated
-build directories on cloud.debian.org). The differences from the Ubuntu box:
+build directories on cloud.debian.org). See [`debian/README.md`](debian/README.md)
+for an overview of Debian and the challenges met building the box. The
+differences from the Ubuntu box:
 
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes. `make build` looks up the newest dated image and its
@@ -519,6 +521,10 @@ build directories on cloud.debian.org). The differences from the Ubuntu box:
   kernel headers (dkms rebuilds them for new kernels).
 - **No background apt runs** (`apt-daily*` timers off), and the GRUB menu
   timeout is 0.
+- **GRUB on the text console and serial**, not the image's
+  `gfxterm serial`. vagrant-qemu starts QEMU with no video adapter
+  (`-vga none`), and under BIOS gfxterm then has nothing to draw on: GRUB
+  never loads the kernel, and `qemu-bios` times out waiting for the boot.
 - **Containers**: `make test` runs Moby's `check-config.sh` and loads
   Docker's kernel modules; Docker itself is not installed.
 

@@ -33,10 +33,16 @@ install -m 0644 /tmp/hako/99-hako-ethernet.network /etc/systemd/network/99-hako-
 systemctl enable systemd-networkd.service
 if dpkg -s ifupdown >/dev/null 2>&1; then apt-get -y purge ifupdown; fi
 
-# GRUB: no menu wait. (grub.d snippets sort after the image's own.)
+# GRUB: no menu wait, and the text console instead of gfxterm. (grub.d
+# snippets sort after the image's own.) The image sets
+# GRUB_TERMINAL_OUTPUT="gfxterm serial"; a BIOS VM with no video adapter, as
+# vagrant-qemu starts one (-vga none), gives gfxterm nothing to draw on, and
+# GRUB then never loads the kernel. Serial stays, as in the image.
 install -d /etc/default/grub.d
-printf 'GRUB_TIMEOUT=0\nGRUB_TIMEOUT_STYLE=hidden\n' > /etc/default/grub.d/99-hako.cfg
+printf 'GRUB_TIMEOUT=0\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TERMINAL_OUTPUT="console serial"\n' \
+  > /etc/default/grub.d/99-hako.cfg
 update-grub
+grep -qx 'terminal_output console serial' /boot/grub/grub.cfg
 
 # Per-VM SSH host keys, generated on first boot (cloud-init normally does
 # this, but it stays off without a seed).
