@@ -140,13 +140,15 @@ def repo_info():
 # prefix. Anchored at the start, so a shell trace ("+ echo 'hako-fact: ...'")
 # is not taken for one.
 FACT = re.compile(rb"^(?:==> \S+: |\s+\S+: )?hako-fact: ([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*$")
+# Terminal escape sequences (colour), which Packer prints even into a pipe.
+ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def read_facts(log_path):
     facts = {}
     with open(log_path, "rb") as log:
         for line in log:
-            match = FACT.match(line.replace(b"\r", b""))
+            match = FACT.match(ESCAPES.sub(b"", line).replace(b"\r", b""))
             if match:
                 facts[match.group(1).decode()] = match.group(2).decode(errors="replace")
     return facts
