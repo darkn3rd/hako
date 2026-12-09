@@ -176,14 +176,35 @@ other:
 Giving the VM a video card avoids the reset, and so does keeping GRUB off
 gfxterm.
 
-Booting the box's disk directly under SeaBIOS shows the hang: with
-`-vga none` the serial port gets nothing (gfxterm alone writes nothing to
-it), and with `-vga std` it boots normally. With GRUB set to `console` (or
-`serial console`), it boots with `-vga none` too. The Debian box, whose image
-sets `gfxterm serial`, had the same problem, and its serial output showed
-what happens: under OVMF, `error: no suitable video mode found.` and then a
-normal boot; under SeaBIOS with `-no-reboot`, QEMU exits within a second,
-because the guest reset.
+**Finding it: a reboot loop, not a hang.** From Vagrant it looks like a
+hang: vagrant-qemu runs QEMU with no screen (`-display none`), and all it
+reports is the timeout. Booting the box's disk directly under SeaBIOS, with
+`-vga none` and the serial port logged to a file, shows nothing either:
+gfxterm alone writes nothing to serial, and GRUB never gets as far as the
+kernel, which would. From `rockylinux/`:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1536 -snapshot -drive file=output-libvirt/hako-rockylinux-10-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+(`-snapshot` leaves the image unchanged.) Adding `-no-reboot` makes QEMU
+exit when the guest resets instead of restarting it:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1536 -snapshot -no-reboot -drive file=output-libvirt/hako-rockylinux-10-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+With the image's `gfxterm`, the first runs silently until `timeout` stops
+it; the second exits after a second. So the VM isn't stuck: GRUB resets it,
+and it boots into GRUB again, in a loop. A reboot loop and a hang look the
+same from Vagrant; `-no-reboot` tells them apart. With `-vga std` it boots
+normally, and with GRUB set to `console` (or `serial console`) it boots with
+`-vga none` too.
+
+The Debian box, whose image sets `gfxterm serial`, had the same problem. Its
+serial output shows GRUB clearing its screen over and over under SeaBIOS,
+and under OVMF `error: no suitable video mode found.` followed by a normal
+boot.
 
 **Fix.** `scripts/base.sh` sets `GRUB_TERMINAL_OUTPUT="console"` before it
 runs `grub2-mkconfig`, so GRUB never runs its video setup. The text console works with or without a video
