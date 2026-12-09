@@ -8,6 +8,10 @@
 #   scripts/fixtures gen  [NAME...]    # write fixtures/NAME/Vagrantfile, run nothing
 #   scripts/fixtures test [NAME...]    # gen, vagrant up, check, reload, check, destroy
 #
+# test records each fixture's run in logs/ with ../scripts/run-log (result,
+# versions and host facts), running "scripts/fixtures run NAME" under it for
+# one fixture.
+#
 # NAME is PROVIDER-MODE (qemu-bios, qemu-uefi, libvirt-bios, libvirt-uefi).
 # Without names, gen writes the fixtures this machine can run and test runs
 # them, skipping the rest with the reason (list shows it). Naming a fixture
@@ -37,6 +41,8 @@ eval "$env_out"
 
 box=$BOX
 catalog=$root/$LOCAL_CATALOG
+run_log=$(dirname "$root")/scripts/run-log
+guest_facts=$(cat "$here/guest-facts.sh")
 
 # UEFI firmware: the Makefile finds the code/vars pair on Linux; on a Mac
 # Homebrew's QEMU keeps them in QEMU_SHARE.
@@ -176,9 +182,8 @@ echo "system state: $state"
 if [ "$state" != running ]; then systemctl --failed --no-pager; exit 1; fi
 systemd-analyze time | head -1'
 
-# run_fixture NAME: boot, check, reload, check. The caller runs it in a
-# subshell with the output in a log. That subshell is an `if` condition, where
-# bash ignores set -e, so every step that can fail ends the run itself.
+# run_fixture NAME: boot, check, reload, check. Every step that can fail ends
+# the run itself, so it does not depend on set -e.
 run_fixture() {
   local name=$1 provider=${1%-*} want=${1#*-}
   cd "$fixtures/$name" || exit 1
@@ -186,6 +191,8 @@ run_fixture() {
   vagrant destroy -f >/dev/null 2>&1 || true
   rm -rf .vagrant
   vagrant up --provider "$provider" || exit 1
+  # Facts for run-log, before the checks so a failed run has them too.
+  vagrant ssh -c "$guest_facts" || true
   vagrant ssh -c "want=$want; $guest_script" || exit 1
   # The second boot must work too: UEFI boots from empty variables each time.
   vagrant reload || exit 1
@@ -247,8 +254,11 @@ cmd_test() {
     write_fixture "$n"
     log=$fixtures/$n/test.log
     printf 'RUN  %s ...\n' "$n"
-    if ( run_fixture "$n" ) > "$log" 2>&1; then
-      echo "PASS $n: $(grep -a -m1 '^boot mode:' "$log"), $(grep -a 'Startup finished' "$log" | tail -1 | sed 's/.*= //')"
+    if "$run_log" "$root/logs" fixtures-test "$n" distro="$OS" arch="$ARCH" \
+         box_version="$VERSION" provider=libvirt vagrant_provider="${n%-*}" \
+         accel="$ACCEL" firmware_expected="${n#*-}" \
+         -- "$0" run "$n" > "$log" 2>&1; then
+      echo "PASS $n: $(grep -a -m1 '^boot mode:' "$log"), $(grep -a 'Startup finished' "$log" | tail -1 | sed 's/.*= //')" | tr -d '\r'
       pass="$pass $n"
     else
       echo "FAIL $n (full log: fixtures/$n/test.log); last lines:"
@@ -265,5 +275,6 @@ case ${1:-} in
   list) shift; cmd_list "$@" ;;
   gen)  shift; cmd_gen "$@" ;;
   test) shift; cmd_test "$@" ;;
+  run)  [[ $# -eq 2 ]] || die "usage: scripts/fixtures run NAME"; run_fixture "$2" ;;
   *) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac

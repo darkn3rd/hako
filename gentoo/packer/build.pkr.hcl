@@ -21,6 +21,7 @@ build {
     environment_vars = ["HAKO_IMAGE=${var.cloud_image_url}", "HAKO_VERSION=${var.box_version}"]
     scripts = [
       "${path.root}/../scripts/base.sh",
+      "${path.root}/../scripts/guest-facts.sh",
       "${path.root}/../scripts/cleanup.sh",
     ]
   }
