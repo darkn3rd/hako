@@ -24,11 +24,21 @@ modinfo: ERROR: Module vboxsf not found.
 
 Seen with VirtualBox 7.2.14 and guest kernel `6.12.0-264.24.1.el10_3`.
 
-**Cause.** In Linux 6.15, the `mkdir` operation in `struct inode_operations`
-changed to return `struct dentry *` instead of `int`. The change came into
-the 6.12 kernel through CentOS Stream 10: `6.12.0-124.el10` does not have it,
-`6.12.0-250.el10` does. The AlmaLinux 10.3 kernel has it, but still reports
-itself as 6.12.
+**Cause.** RHEL backports newer kernel APIs into its older base kernel.
+Every RHEL 10 kernel reports itself as 6.12, but each minor release brings
+in features, drivers and API changes from newer upstream kernels, so RHEL
+10.3's "6.12" is really 6.12 plus parts of 6.13 to 6.16. One of those
+changes: in Linux 6.15, the `mkdir` operation in `struct inode_operations`
+returns `struct dentry *` instead of `int`. It reached RHEL's 6.12 through
+CentOS Stream 10 (`6.12.0-124.el10` does not have it, `6.12.0-250.el10`
+does). The kernel headers (`kernel-devel`, aarch64) show it arriving with
+10.3:
+
+| Kernel | Reports | `mkdir` returns |
+|---|---|---|
+| Rocky Linux 10.2, `6.12.0-211.74.1.el10_2` | 6.12, RHEL 10.2 | `int` |
+| Rocky Linux 10.3, `6.12.0-264.17.1.el10_3` | 6.12, RHEL 10.3 | `struct dentry *` |
+| AlmaLinux 10.3, `6.12.0-264.24.1.el10_3` | 6.12, RHEL 10.3 | `struct dentry *` |
 
 Guest Additions 7.2.14 choose the `mkdir` signature by kernel version alone
 (`#if RTLNX_VER_MIN(6,15,0)`), so on a kernel that says 6.12 they compile the
@@ -36,27 +46,10 @@ old `int` version. `dirops.c:1418` is the line `.mkdir = vbsf_inode_mkdir,`.
 7.2.18 adds a check for the RHEL version (`RTLNX_RHEL_RANGE(10,3, 10,99)`).
 See [VirtualBox issue 833](https://github.com/VirtualBox/virtualbox/issues/833).
 
-**Rocky Linux is affected too.** Its 10.3 kernel has the same change. The
-kernel headers (`kernel-devel`, aarch64) show:
-
-| Kernel | `mkdir` returns |
-|---|---|
-| Rocky Linux 10.2, `6.12.0-211.74.1.el10_2` | `int` |
-| Rocky Linux 10.3, `6.12.0-264.17.1.el10_3` | `struct dentry *` |
-| AlmaLinux 10.3, `6.12.0-264.24.1.el10_3` | `struct dentry *` |
-
-Both 10.3 kernels report 6.12 and RHEL 10.3, so Guest Additions 7.2.14 fail
-on either.
-
-The Rocky Linux box built on an Apple Silicon Mac on Nov 23, 2026 has
-working `vboxsf`, but not because it escaped the problem. That box
-(2026.11.23, kernel `6.12.0-264.17.1.el10_3`) holds Guest Additions 7.2.22:
-`modinfo -F version vboxsf` in a fresh `vagrant up` of it prints
-`7.2.22 r175245`. The build installs the Guest Additions ISO of the host's
-VirtualBox, and nothing replaces them later (no `vagrant-vbguest` plugin on
-that Mac), so that Mac already had a fixed VirtualBox when the box was
-built. After this failure, and learning the fix was in 7.2.18, every build
-host was upgraded to 7.2.22; the Rocky Linux box was built after that.
+Rocky Linux 10.3 has the same kernel change, so it fails the same way. A
+Rocky Linux box that built with working `vboxsf` does not contradict this:
+it was built on a 10.2 kernel or with a fixed VirtualBox, and which one can
+no longer be told.
 
 **Fix.** Upgrade VirtualBox on the build host to 7.2.18 or later, whose
 [changelog](https://www.virtualbox.org/wiki/Changelog-7.2) lists support for
@@ -80,6 +73,30 @@ that image's version:
 ```bash
 make build PROVIDERS=virtualbox VERSION=YYYY.MM.DD
 ```
+
+**Lesson: test for the feature, not the version.** On RHEL, a kernel version
+number does not say which kernel APIs exist: a RHEL kernel can behave
+differently from an upstream kernel with the same version. Anyone writing
+or maintaining a driver or kernel module built outside the kernel should
+expect this:
+
+- **Enterprise and vendor kernels backport.** RHEL keeps one base version
+  per major release and backports into it, and so do CentOS Stream (where
+  the backports land first) and the RHEL rebuilds: Rocky Linux, AlmaLinux,
+  Oracle Linux. SUSE's SLES kernels do the same, and
+  so do Android's GKI kernels. Kernels that follow upstream stable releases
+  (Debian, Fedora, Arch, Ubuntu's main kernels) mostly backport fixes, not
+  API changes, so there a version number is a fair guide.
+- **Version checks then need a vendor check too.** RHEL's headers define
+  `RHEL_MAJOR`, `RHEL_MINOR` and `RHEL_RELEASE_CODE` (with
+  `RHEL_RELEASE_VERSION(a,b)` to compare against) in
+  `include/generated/uapi/linux/version.h`. VirtualBox's fix uses them, and
+  each later backport needs another such check, release by release.
+- **Feature tests don't.** Projects that build against many kernels compile
+  small test programs against the target kernel's headers and use whatever
+  API compiles: OpenZFS in its configure step (`config/kernel-*.m4`), and
+  NVIDIA's kernel modules with `conftest.sh`. A backport then simply looks
+  like the newer kernel, with no special case for the distro.
 
 ### Boot takes 15 s longer on a Linux host with vagrant-libvirt
 
