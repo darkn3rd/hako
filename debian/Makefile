@@ -5,6 +5,7 @@
 #   make build                      # boxes into boxes/: libvirt and virtualbox
 #   make build PROVIDERS=libvirt    # just one provider
 #   make test                       # vagrant up each box from a local catalog
+#   make fixtures-test              # check example Vagrantfiles
 #   make publish                    # GitHub release + update ../debian-13.json
 #
 # VERSION defaults to today's date (YYYY.MM.DD). Pass VERSION=... to test or
@@ -103,6 +104,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var ar
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
 .PHONY: all preflight init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean
+.PHONY: fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
 
@@ -156,6 +158,25 @@ test: local-catalog
 	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) \
 	  LIBVIRT_VAGRANT=$(LIBVIRT_VAGRANT) scripts/test-box.sh $(p) \
 	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+
+FIXTURES ?=
+
+fixtures: local-catalog
+	bash scripts/fixtures gen $(FIXTURES)
+
+fixtures-test: local-catalog
+	bash scripts/fixtures test $(FIXTURES)
+
+fixtures-list:
+	@bash scripts/fixtures list
+
+fixtures-env:
+	@printf "%s='%s'\n" \
+	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
+	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
+	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:

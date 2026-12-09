@@ -531,6 +531,18 @@ cd debian && make                       # build, then test (or from the root: ma
 make debian-publish
 ```
 
+From `debian/`, run `make fixtures-test` to boot the example Vagrantfiles
+against locally built boxes. Use the same `VERSION` and `PROVIDERS` as the
+build, and run `make fixtures-list` to see which fixtures can run on the host.
+Each fixture checks the boot mode, passwordless sudo and systemd health before
+and after a reload. VirtualBox fixtures also check the shared folder. The
+runner destroys the VMs and keeps the logs under `debian/fixtures/`.
+
+```bash
+make -C debian fixtures-test
+make debian-fixtures-test FIXTURES=virtualbox-uefi PROVIDERS=virtualbox
+```
+
 ## Layout
 
 ```
