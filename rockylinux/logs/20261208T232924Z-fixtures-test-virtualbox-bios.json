@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "started": "2026-12-08T23:29:24+00:00",
+  "duration_s": 111.6,
+  "target": "fixtures-test",
+  "label": "virtualbox-bios",
+  "result": "pass",
+  "exit_status": 0,
+  "command": [
+    "scripts/fixtures",
+    "run",
+    "virtualbox-bios"
+  ],
+  "log": "20261208T232924Z-fixtures-test-virtualbox-bios.log",
+  "run": {
+    "distro": "rockylinux",
+    "os_version": "10",
+    "arch": "amd64",
+    "box_version": "2026.12.08",
+    "provider": "virtualbox",
+    "vagrant_provider": "virtualbox",
+    "accel": "virtualbox",
+    "firmware_expected": "bios"
+  },
+  "facts": {
+    "kernel": "6.12.0-264.24.1.el10_3.x86_64",
+    "firmware": "bios",
+    "image": "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base-10.3-20261112.0.x86_64.qcow2",
+    "guest_additions": "7.2.22 r175245",
+    "boot_time": "11.170s"
+  },
+  "host": {
+    "name": "joaquin-mac-x86.local",
+    "arch": "x86_64",
+    "kernel": "25.6.0",
+    "os": "macOS 26.7.3",
+    "cpu": "Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz"
+  },
+  "tools": {
+    "packer": "1.16.0",
+    "qemu": "11.0.1",
+    "virtualbox": "7.2.22r175245",
+    "vagrant": "2.4.9",
+    "libvirt": "12.4.0",
+    "vagrant_plugins": {
+      "vagrant-qemu": "0.8.0",
+      "vagrant-vz": "0.1.1"
+    }
+  },
+  "repo": {
+    "commit": "f5f2f9d",
+    "branch": "run-log",
+    "dirty": false
+  }
+}

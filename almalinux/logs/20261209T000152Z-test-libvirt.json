@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "started": "2026-12-09T00:01:52+00:00",
+  "duration_s": 148.6,
+  "target": "test",
+  "label": "libvirt",
+  "result": "pass",
+  "exit_status": 0,
+  "command": [
+    "env",
+    "MAX_BOOT=15",
+    "DOCKER_TEST=1",
+    "LIBVIRT_VAGRANT=qemu",
+    "scripts/test-box.sh",
+    "libvirt",
+    "file:///Users/joaquin/area51/proj/hako/almalinux/boxes/almalinux-10.local.json",
+    "2026.12.08"
+  ],
+  "log": "20261209T000152Z-test-libvirt.log",
+  "run": {
+    "distro": "almalinux",
+    "os_version": "10",
+    "arch": "amd64",
+    "box_version": "2026.12.08",
+    "provider": "libvirt",
+    "vagrant_provider": "qemu",
+    "accel": "hvf",
+    "max_boot": "15",
+    "docker_test": "1"
+  },
+  "facts": {
+    "vagrant_up_s": "26",
+    "kernel": "6.12.0-264.24.1.el10_3.x86_64",
+    "firmware": "bios",
+    "image": "https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-10.3-20261207.0.x86_64.qcow2",
+    "boot_time": "9.093s"
+  },
+  "host": {
+    "name": "joaquin-mac-x86.local",
+    "arch": "x86_64",
+    "kernel": "25.6.0",
+    "os": "macOS 26.7.3",
+    "cpu": "Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz"
+  },
+  "tools": {
+    "packer": "1.16.0",
+    "qemu": "11.0.1",
+    "virtualbox": "7.2.22r175245",
+    "vagrant": "2.4.9",
+    "libvirt": "12.4.0",
+    "vagrant_plugins": {
+      "vagrant-qemu": "0.8.0",
+      "vagrant-vz": "0.1.1"
+    }
+  },
+  "repo": {
+    "commit": "f5f2f9d",
+    "branch": "run-log",
+    "dirty": false
+  }
+}
