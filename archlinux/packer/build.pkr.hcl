@@ -44,16 +44,24 @@ build {
   }
 
   # --- virtualbox: the image is already configured; add guest utilities --
+  # guest-facts.sh prints the kernel and firmware for scripts/run-log first,
+  # so a failed guest utilities install still records what it was built for.
   provisioner "shell" {
     only            = ["virtualbox-ovf.virtualbox"]
     execute_command = "{{ .Vars }} sudo -E bash -euo pipefail '{{ .Path }}'"
-    scripts         = ["${path.root}/../scripts/guest-additions.sh"]
+    scripts = [
+      "${path.root}/../scripts/guest-facts.sh",
+      "${path.root}/../scripts/guest-additions.sh",
+    ]
   }
 
   # --- every provider -----------------------------------------------------
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash -euo pipefail '{{ .Path }}'"
-    scripts         = ["${path.root}/../scripts/cleanup.sh"]
+    scripts = [
+      "${path.root}/../scripts/guest-facts.sh",
+      "${path.root}/../scripts/cleanup.sh",
+    ]
   }
 
   post-processor "vagrant" {
