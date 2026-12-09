@@ -36,10 +36,27 @@ old `int` version. `dirops.c:1418` is the line `.mkdir = vbsf_inode_mkdir,`.
 7.2.18 adds a check for the RHEL version (`RTLNX_RHEL_RANGE(10,3, 10,99)`).
 See [VirtualBox issue 833](https://github.com/VirtualBox/virtualbox/issues/833).
 
-**Rocky Linux.** On an Apple Silicon Mac, the Rocky Linux box built, with
-`vboxsf` working, on the VirtualBox installed before this failure; VirtualBox
-was upgraded only after the AlmaLinux build failed. Why Rocky Linux was not
-affected there is not known yet.
+**Rocky Linux is affected too.** Its 10.3 kernel has the same change. The
+kernel headers (`kernel-devel`, aarch64) show:
+
+| Kernel | `mkdir` returns |
+|---|---|
+| Rocky Linux 10.2, `6.12.0-211.74.1.el10_2` | `int` |
+| Rocky Linux 10.3, `6.12.0-264.17.1.el10_3` | `struct dentry *` |
+| AlmaLinux 10.3, `6.12.0-264.24.1.el10_3` | `struct dentry *` |
+
+Both 10.3 kernels report 6.12 and RHEL 10.3, so Guest Additions 7.2.14 fail
+on either.
+
+The Rocky Linux box built on an Apple Silicon Mac on Nov 23, 2026 has
+working `vboxsf`, but not because it escaped the problem. That box
+(2026.11.23, kernel `6.12.0-264.17.1.el10_3`) holds Guest Additions 7.2.22:
+`modinfo -F version vboxsf` in a fresh `vagrant up` of it prints
+`7.2.22 r175245`. The build installs the Guest Additions ISO of the host's
+VirtualBox, and nothing replaces them later (no `vagrant-vbguest` plugin on
+that Mac), so that Mac already had a fixed VirtualBox when the box was
+built. After this failure, and learning the fix was in 7.2.18, every build
+host was upgraded to 7.2.22; the Rocky Linux box was built after that.
 
 **Fix.** Upgrade VirtualBox on the build host to 7.2.18 or later, whose
 [changelog](https://www.virtualbox.org/wiki/Changelog-7.2) lists support for
