@@ -13,6 +13,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -20,14 +21,16 @@ emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
-[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json` and
-`debian-13.json` (created by the corresponding distro's first `make publish` if absent)
+[`rockylinux-10.json`](rockylinux-10.json), `archlinux.json`, `gentoo.json`,
+`debian-13.json` and `endeavouros.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
-[`almalinux/`](almalinux) and [`debian/`](debian). The rest of this README describes the Ubuntu box;
+[`almalinux/`](almalinux), [`debian/`](debian) and [`endeavouros/`](endeavouros).
+The rest of this README describes the Ubuntu box;
 see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux),
-[AlmaLinux](#almalinux) and [Debian](#debian) for how those differ, and
+[AlmaLinux](#almalinux), [Debian](#debian) and [EndeavourOS](#endeavouros)
+for how those differ, and
 [gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
@@ -201,8 +204,8 @@ Additions. They still can't run VMs at the same time.
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo, Rocky Linux, AlmaLinux and Debian: macOS or Linux, arm64 or amd64),
-  and that the shell isn't running under Rosetta on Apple Silicon;
+  only; Gentoo, Rocky Linux, AlmaLinux, Debian and EndeavourOS: macOS or
+  Linux, arm64 or amd64), and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
   the host's architecture, `qemu-img`, the UEFI firmware, an ISO tool for
@@ -674,6 +677,64 @@ make -C debian fixtures-test
 make debian-fixtures-test FIXTURES=virtualbox-uefi PROVIDERS=virtualbox
 ```
 
+## EndeavourOS
+
+`endeavouros/` builds `hako/endeavouros`. EndeavourOS has no cloud image
+(its ISO boots a graphical installer), but it is Arch Linux plus its own
+repository and tools, and EndeavourOS ARM is installed that way on top of
+Arch Linux ARM. The build does the same in two steps:
+
+1. **Install** (`make build-installer`): a helper VM booted from Debian's
+   generic cloud image, with a second empty disk, unpacks an Arch root file
+   system onto it (Arch's bootstrap tarball on amd64, its SHA-256 from the
+   mirror over HTTPS; Arch Linux ARM's generic aarch64 tarball on arm64, its
+   signature checked against the Arch Linux ARM build key) and, in a chroot,
+   installs the base system, kernel, sshd, sudo, systemd-boot and the
+   vagrant user, then adds the `[endeavouros]` repository (its keyring and
+   mirror list) and the EndeavourOS tools: `eos-hooks` (which brands
+   os-release), `eos-update`, `eos-rankmirrors` and `yay`.
+2. **Box** (`make build-libvirt`): Packer boots that disk on its own, checks
+   it and cleans it up; it becomes the libvirt box. The VirtualBox box is
+   made from it.
+
+The differences from the Ubuntu box:
+
+- **arm64 and amd64**, one box name, each built natively, with libvirt and
+  VirtualBox boxes.
+- **No OS version.** EndeavourOS is a rolling release: the box is
+  `hako/endeavouros`, the date version is the snapshot, and release tags are
+  `endeavouros-v<version>`. `/etc/hako-release` records the root file system
+  it came from.
+- **As in the Arch box:** one systemd-networkd file for every NIC, a generic
+  initramfs (no autodetect hook), SSH host keys and a pacman master key made
+  on each VM's first boot (the box ships only the public Arch or Arch Linux
+  ARM and EndeavourOS keys).
+- **systemd-boot** at the removable-media path, with no menu wait, as on a
+  UEFI EndeavourOS install; mkinitcpio rather than dracut. Boots to
+  `multi-user.target`.
+- **Kernel:** Arch's `linux` on amd64; on arm64, Arch Linux ARM's generic
+  `linux-aarch64`, kept with `IgnorePkg`. EndeavourOS ARM's own
+  `linux-eos-arm` (made for its supported boards) would replace it, and it
+  leaves out the legacy iptables tables Docker's `check-config.sh` requires.
+- **No desktop:** none of EndeavourOS's desktop, theme or welcome packages.
+- **VirtualBox:** on amd64 the Arch kernel has the guest modules and
+  `virtualbox-guest-utils-nox` adds VBoxService; on arm64 the box
+  Vagrantfile uses an rsync shared folder.
+- **No cloud-init** in the box.
+- **Containers**: `make test` runs Moby's `check-config.sh` and loads
+  Docker's kernel modules; Docker itself is not installed.
+
+Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot 9.8 s,
+`vagrant up` 21 s, box 0.99 GB; VirtualBox boot 8.8 s, `vagrant up` 26 s,
+box 0.94 GB. Boot time is kernel, initrd and userspace: systemd-boot also
+reports the firmware's ~5 s, which GRUB-booted boxes never count. About 5 s
+of it is creating the per-VM pacman keyring on first boot.
+
+```bash
+cd endeavouros && make                  # build, then test (or from the root: make endeavouros-all)
+make endeavouros-publish
+```
+
 ## Layout
 
 ```
@@ -684,12 +745,14 @@ gentoo.json            Gentoo box catalog (created by the first publish)
 rockylinux-10.json     Rocky Linux box catalog (created by the first publish)
 almalinux-10.json      AlmaLinux box catalog (created by the first publish)
 debian-13.json         Debian box catalog (created by the first publish)
+endeavouros.json       EndeavourOS box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
 rockylinux/            Rocky Linux 10 box (same layout)
 almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)
+endeavouros/           EndeavourOS box (same layout)
 scripts/               doctor-lib.sh and install-deps-lib.sh, shared by every
                        distro's scripts/doctor and scripts/install-deps
 third_party/moby/      Moby's check-config.sh, run by every test script
