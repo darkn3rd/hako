@@ -1,0 +1,26 @@
+{
+  "name": "hako/debian-13",
+  "versions": [
+    {
+      "version": "2026.12.09",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/debian-13-v2026.12.09/debian-13-2026.12.09-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "0fe00d7e5dbf2581fc587f77f1cd76ca4dda2d038484fc16439c9f756f750496"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/debian-13-v2026.12.09/debian-13-2026.12.09-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "c60043c9b2d0093e7fa5cc130945b33b500c5b5d930474943a49ddcc251d61f9"
+        }
+      ]
+    }
+  ]
+}
