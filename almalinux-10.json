@@ -1,0 +1,42 @@
+{
+  "name": "hako/almalinux-10",
+  "versions": [
+    {
+      "version": "2026.12.09",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/almalinux-10-v2026.12.09/almalinux-10-2026.12.09-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "235c519767cf33b25227bc15041383091093caab560e078e40d99080ee8f87a1"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/almalinux-10-v2026.12.09/almalinux-10-2026.12.09-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "f546174680bedebd4ca58eb343b8f7ef182731f408cc558457046ab5253a02bd"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/almalinux-10-v2026.12.09/almalinux-10-2026.12.09-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "9639c5b66f49ad15451b2532ad1b74dae0a5916f5400233dc2fdfde725fff263"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/almalinux-10-v2026.12.09/almalinux-10-2026.12.09-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "7117aeec581f81ad1e630a56dc1698b85d1671bc8515d004952bdd34303ed655"
+        }
+      ]
+    }
+  ]
+}

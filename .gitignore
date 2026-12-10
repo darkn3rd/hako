@@ -26,4 +26,6 @@ output-*/
 *.log
 build-*.out
 .vagrant/
-/debian/fixtures/
+
+# Generated example Vagrantfiles (<distro>/scripts/fixtures)
+*/fixtures/
