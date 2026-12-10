@@ -144,17 +144,70 @@ Seen on a Pop!_OS (Ubuntu) host with vagrant-qemu 0.8.0 and KVM.
 
 **Cause.** Rocky's cloud image sets `GRUB_TERMINAL_OUTPUT="gfxterm"`, a
 graphical GRUB screen that needs a video adapter. vagrant-qemu always starts
-QEMU with `-vga none`. Under UEFI that is fine: the firmware gives gfxterm
-something to draw on. Under BIOS (SeaBIOS) there is nothing, and GRUB never
-loads the kernel. libvirt adds a video adapter by default, so `libvirt-bios`
-boots.
+QEMU with `-vga none`. What GRUB does then depends on the firmware:
 
-Booting the box's disk directly under SeaBIOS confirms it: with `-vga none`
-the serial port gets nothing, and with `-vga std` it boots normally. With
-GRUB set to `console` (or `serial console`), it boots with `-vga none` too.
+- **UEFI:** GRUB finds no display, reports that no video mode is available,
+  drops gfxterm and carries on. The VM boots.
+- **BIOS (SeaBIOS):** GRUB's video setup resets the VM, with no VGA card or
+  VGA BIOS behind it. The VM restarts, GRUB tries again, and it loops, never
+  loading the kernel.
+
+libvirt adds a video adapter by default, so `libvirt-bios` boots.
+
+**BIOS and UEFI video, briefly.** The two firmware types give GRUB graphics
+in different ways, which is why the same image fails under one and not the
+other:
+
+- **BIOS** is the original PC firmware interface; QEMU's BIOS is
+  [SeaBIOS](https://www.seabios.org/). Graphics under BIOS come from a VGA
+  BIOS: a ROM on the video card (SeaVGABIOS for QEMU's cards) that answers
+  BIOS video calls (`int 10h`, with VESA BIOS Extensions for graphics modes).
+  GRUB's BIOS build sets up gfxterm through those calls and the VGA hardware
+  itself. With `-vga none` there is no card and no VGA BIOS behind those
+  calls, and the VM resets. (Exactly which call trips the reset was not
+  traced.)
+- **UEFI** replaced BIOS; QEMU's UEFI firmware is
+  [OVMF](https://github.com/tianocore/tianocore.github.io/wiki/OVMF), from
+  the EDK II project. Under UEFI, the firmware installs a Graphics Output
+  Protocol (GOP) for each display adapter it drives, and GRUB's UEFI build
+  asks the firmware for one. With no adapter there is none, the lookup simply
+  fails, and GRUB moves on.
+
+Giving the VM a video card avoids the reset, and so does keeping GRUB off
+gfxterm.
+
+**Finding it: a reboot loop, not a hang.** From Vagrant it looks like a
+hang: vagrant-qemu runs QEMU with no screen (`-display none`), and all it
+reports is the timeout. Booting the box's disk directly under SeaBIOS, with
+`-vga none` and the serial port logged to a file, shows nothing either:
+gfxterm alone writes nothing to serial, and GRUB never gets as far as the
+kernel, which would. From `rockylinux/`:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1536 -snapshot -drive file=output-libvirt/hako-rockylinux-10-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+(`-snapshot` leaves the image unchanged.) Adding `-no-reboot` makes QEMU
+exit when the guest resets instead of restarting it:
+
+```bash
+timeout 30 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 1536 -snapshot -no-reboot -drive file=output-libvirt/hako-rockylinux-10-amd64.qcow2,if=virtio -vga none -display none -serial file:serial.log
+```
+
+With the image's `gfxterm`, the first runs silently until `timeout` stops
+it; the second exits after a second. So the VM isn't stuck: GRUB resets it,
+and it boots into GRUB again, in a loop. A reboot loop and a hang look the
+same from Vagrant; `-no-reboot` tells them apart. With `-vga std` it boots
+normally, and with GRUB set to `console` (or `serial console`) it boots with
+`-vga none` too.
+
+The Debian box, whose image sets `gfxterm serial`, had the same problem. Its
+serial output shows GRUB clearing its screen over and over under SeaBIOS,
+and under OVMF `error: no suitable video mode found.` followed by a normal
+boot.
 
 **Fix.** `scripts/base.sh` sets `GRUB_TERMINAL_OUTPUT="console"` before it
-runs `grub2-mkconfig`. The text console works with or without a video
+runs `grub2-mkconfig`, so GRUB never runs its video setup. The text console works with or without a video
 adapter, under BIOS and UEFI, and needs no serial port (VirtualBox has none
 by default). The build stops if the image's `/etc/default/grub` no longer
 has the line to change.

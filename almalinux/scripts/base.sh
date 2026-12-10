@@ -44,9 +44,9 @@ sed -i 's/ crashkernel=[^ "]*//' /etc/default/grub
 # No GRUB menu wait (the image waits 1 s): one kernel, no one at the console.
 sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
 # GRUB on the text console. AlmaLinux's image already sets this (Rocky's sets
-# gfxterm); keep it so: a BIOS VM with no video adapter, as vagrant-qemu
-# starts one (-vga none), gives gfxterm nothing to draw on, and GRUB then
-# never loads the kernel.
+# gfxterm); keep it so: in a BIOS VM with no video adapter, as vagrant-qemu
+# starts one (-vga none), GRUB's video setup for gfxterm resets the VM, so it
+# reboots in a loop.
 sed -i 's/^GRUB_TERMINAL_OUTPUT=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
 grep -qx 'GRUB_TERMINAL_OUTPUT="console"' /etc/default/grub
 grub2-mkconfig -o /boot/grub2/grub.cfg
