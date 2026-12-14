@@ -417,7 +417,7 @@ make publish
    and sha256 checksum. Entries for the other architecture are kept. This
    comes after the upload, so a failed or interrupted upload leaves the
    catalog untouched; run `make publish` again to finish.
-5. Rewrites the release notes with `scripts/release-notes.sh`, listing every
+5. Rewrites the release notes with `../scripts/release-notes.sh`, listing every
    architecture and provider now in the release.
 
 Then commit and push `ubuntu-26.04.json`: GitHub Pages serves it from the
@@ -690,8 +690,10 @@ gentoo/                Gentoo box (same layout, libvirt only; own README.md)
 rockylinux/            Rocky Linux 10 box (same layout)
 almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)
-scripts/               doctor-lib.sh and install-deps-lib.sh, shared by every
-                       distro's scripts/doctor and scripts/install-deps
+scripts/               shared by every distro: catalog.sh and release-notes.sh
+                       (make test and make publish), doctor-lib.sh and
+                       install-deps-lib.sh (each distro's scripts/doctor and
+                       scripts/install-deps)
 third_party/moby/      Moby's check-config.sh, run by every test script
 
 Inside each distro directory:
@@ -701,8 +703,8 @@ Inside each distro directory:
   packer/              Packer templates (qemu + virtualbox-ovf sources)
   cloud-init/          NoCloud seed used only during the libvirt build
   files/               network, cloud-init and systemd files put in the box
-  scripts/             provisioning, catalog, OVF, release notes, test helpers;
-                       doctor, install-deps and requirements.sh (mise tasks)
+  scripts/             provisioning, OVF, test helpers; doctor, install-deps
+                       and requirements.sh (mise tasks)
   vagrantfiles/box.rb  Vagrantfile embedded in the boxes
   fixtures/            Gentoo, Rocky Linux and AlmaLinux: generated example
                        Vagrantfiles per provider and boot mode

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Print release notes listing every box in a GitHub release, by architecture.
 # make publish runs this after each upload, so the notes stay right when the
-# boxes are uploaded one provider at a time.
+# boxes are uploaded one provider at a time, or arm64 and amd64 from
+# different Macs.
 #
-#   scripts/release-notes.sh REPO TAG BOX VERSION
+#   scripts/release-notes.sh REPO TAG BOX VERSION SOURCE
+#
+# SOURCE completes "built from ...", e.g. "the Debian generic cloud image";
+# each distro's Makefile sets it as IMAGE_SOURCE.
 set -euo pipefail
 
-repo=$1 tag=$2 box=$3 version=$4
+repo=$1 tag=$2 box=$3 version=$4 source=$5
 
-printf 'Vagrant box %s %s, built from the Debian generic cloud image.\n\n' "$box" "$version"
+printf 'Vagrant box %s %s, built from %s.\n\n' "$box" "$version" "$source"
 printf '| Architecture | Providers |\n|---|---|\n'
 
 # Box files are named <name>-<version>-<provider>-<arch>.box; print one row
