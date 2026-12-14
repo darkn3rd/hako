@@ -22,6 +22,8 @@ OS_VERSION := 10
 NAME       := $(OS)-$(OS_VERSION)
 BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
+# Completes "built from ..." in the release notes.
+IMAGE_SOURCE := the AlmaLinux GenericCloud image
 # Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
 # installed (KVM is the usual hypervisor there).
 ifeq ($(shell uname -s),Darwin)
@@ -173,7 +175,7 @@ need-box:
 # Local catalog with file:// URLs to the boxes in boxes/ (not committed).
 local-catalog: need-box
 	rm -f $(LOCAL_CATALOG)
-	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
+	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
@@ -210,7 +212,7 @@ fixtures-env:
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog: need-box
-	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
+	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
@@ -241,7 +243,7 @@ publish: check-size
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
 	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
-	scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) | \
+	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
 
