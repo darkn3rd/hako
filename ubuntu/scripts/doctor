@@ -6,6 +6,7 @@
 #
 #   scripts/doctor                     (or: mise run doctor)
 #   PROVIDERS=libvirt scripts/doctor   # skip the VirtualBox checks
+#   VARIANT=docker scripts/doctor      # the vz checks are errors, not warnings
 #
 # Exit status is 1 if any check fails; warnings do not fail it.
 here=$(cd "$(dirname "$0")" && pwd)
