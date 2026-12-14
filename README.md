@@ -13,6 +13,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
+| `hako/ubuntu-26.04-docker` | arm64 | `vz` (vagrant-vz) (new, not yet published): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -460,6 +461,68 @@ to the day each Mac builds:
 Either Mac can go first. Each one tests only its own architecture, and
 `make publish` refuses to run on a checkout that's missing the other Mac's
 catalog changes.
+
+## Ubuntu with Docker (vz)
+
+`hako/ubuntu-26.04-docker` is a Docker host for Apple's Virtualization
+framework, through the [vagrant-vz](https://github.com/darkn3rd/vagrant-vz)
+provider: the role colima's VM plays, as a Vagrant box. It is
+`hako/ubuntu-26.04` with Docker added, built from the same `ubuntu/`
+directory, and is only published as a `vz` box (the base boxes stay
+`libvirt` and `virtualbox`).
+
+What the Docker layer adds (`ubuntu/scripts/docker.sh`,
+`ubuntu/files/docker/`):
+
+- Docker CE, containerd, buildx and compose from Docker's apt repository,
+  enabled at boot; `vagrant` is in the `docker` group.
+- sshd allows socket and TCP forwarding, so the host can reach the engine
+  over SSH, as colima does:
+  `ssh -L /tmp/docker.sock:/var/run/docker.sock ...`, then
+  `DOCKER_HOST=unix:///tmp/docker.sock`.
+- `hako-rosetta.service`: when the VM has Rosetta (Apple Silicon), mounts it
+  and registers it with binfmt_misc, so `--platform linux/amd64` containers
+  run without emulation. The box's Vagrantfile sets `vz.rosetta = true` on
+  Apple Silicon hosts.
+- `hako-growpart.service`: grows the root partition and filesystem at boot
+  when the disk was made larger (`vz.disk_size`), since cloud-init does not
+  run without a seed.
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "hako/ubuntu-26.04-docker"
+  config.vm.box_url = "https://darkn3rd.github.io/hako/ubuntu-26.04-docker.json"
+  config.vm.provider "vz" do |vz|
+    vz.cpus = 4
+    vz.memory = 4096
+  end
+end
+```
+
+### Building
+
+The Docker layer starts from the finished libvirt image of the same
+`VERSION`, so build that first. From `ubuntu/`:
+
+```bash
+make build-libvirt                 # hako/ubuntu-26.04, if not built today
+make build VARIANT=docker          # Docker layer, then the vz box
+make test VARIANT=docker
+make publish VARIANT=docker        # release ubuntu-26.04-docker-v<version>
+```
+
+`VARIANT=docker` boots the base image with Packer (no cloud-init seed: the
+base box already has the vagrant user, DHCP and per-VM SSH host keys), runs
+`scripts/docker.sh` and `scripts/cleanup.sh`, and converts the result to a
+raw disk in a vz box (`scripts/make-vz-box.sh`). The catalog is
+`ubuntu-26.04-docker.json`.
+
+`make test VARIANT=docker` boots the vz box and, besides the usual checks,
+checks the virtiofs synced folder, an amd64 container under Rosetta, and the
+Docker API over a forwarded socket. It needs vfkit (`brew install vfkit`) and
+the vagrant-vz plugin, and must run from a terminal with macOS Local Network
+access: the VM is on macOS's NAT network (192.168.64.0/24), and a process
+without that permission gets "No route to host".
 
 ## Arch Linux
 
