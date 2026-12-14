@@ -1,0 +1,18 @@
+{
+  "name": "hako/ubuntu-26.04-docker",
+  "versions": [
+    {
+      "version": "2026.12.14",
+      "providers": [
+        {
+          "name": "vz",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/ubuntu-26.04-docker-v2026.12.14/ubuntu-26.04-docker-2026.12.14-vz-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "c3fe3e224d8ea4ba329c0c1a690ca72b85b4a11c5bdeac9e8fa475b769870ea9"
+        }
+      ]
+    }
+  ]
+}
