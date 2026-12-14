@@ -6,17 +6,35 @@
 #   make test                       # vagrant up each box from a local catalog
 #   make publish                    # GitHub release + update ../ubuntu-26.04.json
 #
+# VARIANT=docker works on hako/ubuntu-26.04-docker instead: the finished
+# libvirt image with Docker added, published as a vz box (vagrant-vz):
+#
+#   make build VARIANT=docker       # needs this VERSION's libvirt box built first
+#   make test VARIANT=docker        # vz: run from a shell with Local Network access
+#   make publish VARIANT=docker     # + update ../ubuntu-26.04-docker.json
+#
 # VERSION defaults to today's date (YYYY.MM.DD). Pass VERSION=... to test or
 # publish a box built on another day.
 
 OS         := ubuntu
 OS_VERSION := 26.04
-NAME       := $(OS)-$(OS_VERSION)
-BOX        := hako/$(NAME)
+BASE_NAME  := $(OS)-$(OS_VERSION)
 REPO       := darkn3rd/hako
+# Empty for the base box, or docker (see the top of this file).
+VARIANT    ?=
+ifeq ($(VARIANT),)
+NAME       := $(BASE_NAME)
 # Completes "built from ..." in the release notes.
 IMAGE_SOURCE := the Ubuntu $(OS_VERSION) cloud image
 PROVIDERS  ?= libvirt virtualbox
+else ifeq ($(VARIANT),docker)
+NAME       := $(BASE_NAME)-docker
+IMAGE_SOURCE := the Ubuntu $(OS_VERSION) cloud image, with Docker CE added
+PROVIDERS  ?= vz
+else
+$(error unknown VARIANT=$(VARIANT); use docker or leave it empty)
+endif
+BOX        := hako/$(NAME)
 MAX_BOOT   ?= 15
 # 0 skips installing Docker and running containers in make test.
 DOCKER_TEST ?= 1
@@ -49,7 +67,8 @@ LOCAL_CATALOG := boxes/$(NAME).local.json
 TAG           := $(NAME)-v$(VERSION)
 RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
-LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
+LIBVIRT_IMAGE := output-libvirt/hako-$(BASE_NAME)-$(ARCH).qcow2
+DOCKER_IMAGE  := output-docker/hako-$(BASE_NAME)-$(ARCH)-docker.qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
@@ -57,7 +76,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_name=$(OS) \
                -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var qemu_share_dir=$(QEMU_SHARE)
 
-.PHONY: all init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean
+.PHONY: all init build build-libvirt build-virtualbox build-vz build-docker-image test local-catalog catalog check-size publish clean
 
 all: build test
 
@@ -76,7 +95,26 @@ build-virtualbox: $(LIBVIRT_IMAGE)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) .
 
 $(LIBVIRT_IMAGE):
-	$(MAKE) build-libvirt
+	$(MAKE) build-libvirt VARIANT=
+
+# The Docker layer starts from this VERSION's finished libvirt image, so the
+# docker box is always that base box plus Docker. Packer copies the image
+# (output-libvirt is left as is) and runs scripts/docker.sh, then cleanup.sh.
+build-docker-image:
+	@[ -f $(LIBVIRT_IMAGE) ] && [ -f boxes/$(BASE_NAME)-$(VERSION)-libvirt-$(ARCH).box ] || { \
+	  echo "VARIANT=docker builds on hako/$(BASE_NAME) $(VERSION): run make build-libvirt (VERSION=$(VERSION)) first" >&2; exit 1; }
+	cd packer && packer build -force -only=hako-docker.qemu.docker $(PACKER_VARS) \
+	  -var base_image=$(LIBVIRT_IMAGE) \
+	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
+
+# vz box (vagrant-vz): the image as a raw disk. Only VARIANT=docker has one.
+ifeq ($(VARIANT),docker)
+build-vz: build-docker-image
+	../scripts/make-vz-box.sh $(DOCKER_IMAGE) $(ARCH) vagrantfiles/docker.rb $(call box_file,vz)
+else
+build-vz:
+	@echo "vz boxes are only built with VARIANT=docker" >&2; exit 1
+endif
 
 # Local catalog with file:// URLs to the boxes in boxes/ (not committed).
 local-catalog:
@@ -85,7 +123,7 @@ local-catalog:
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
+	@$(foreach p,$(PROVIDERS),BOX=$(BOX) VARIANT=$(VARIANT) MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
 	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
 # Update the committed catalog with the release download URLs + checksums.
@@ -117,11 +155,11 @@ publish: check-size
 	gh release view $(TAG) --repo $(REPO) >/dev/null 2>&1 || \
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
-	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
+	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)" VARIANT=$(VARIANT)
 	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import boxes
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-docker boxes
 	rm -f packer-*.log build-*.out

@@ -17,9 +17,12 @@
 #               (optional) the oldest VirtualBox the box builds with, and
 #               why; 7.1 when unset
 #   EXTRA_TOOLS more commands the build needs, e.g. curl
+#   VZ          optional (make ... VARIANT=docker builds and tests a vz box
+#               with vagrant-vz and vfkit) or none (the default)
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
-# make build: PROVIDERS=libvirt skips VirtualBox.
+# make build: PROVIDERS=libvirt skips VirtualBox. VARIANT=docker makes the vz
+# checks errors instead of warnings.
 #
 # Exit status is 1 if any check fails; warnings do not fail it.
 #
@@ -364,16 +367,19 @@ check_build_tools() {
   }
 }
 
+# vagrant plugin list, read once by check_vagrant and used again by check_vz.
+VAGRANT_PLUGINS=""
+
 check_vagrant() {
   section "Vagrant (make test)"
-  local v plugins key
+  local v key
   if ! have vagrant; then
     fail "vagrant not found"; fix "$(install_hint vagrant)"
   else
     v=$(version_of "$(vagrant --version 2>/dev/null)")
     if at_least "$v" 2.4; then ok "vagrant $v"
     else fail "vagrant $v (need 2.4 or later, which reads the catalog's architecture)"; fix "$(install_hint vagrant)"; fi
-    plugins=$(vagrant plugin list 2>/dev/null)
+    VAGRANT_PLUGINS=$(vagrant plugin list 2>/dev/null)
   fi
 
   # Packer logs into the build VM with Vagrant's insecure key; Vagrant copies
@@ -387,8 +393,8 @@ check_vagrant() {
   fi
 
   if [ "$HOST_OS" = macos ]; then
-    if printf '%s\n' "${plugins:-}" | grep -q '^vagrant-qemu '; then
-      ok "vagrant-qemu plugin $(version_of "$(printf '%s\n' "$plugins" | grep '^vagrant-qemu ')")"
+    if printf '%s\n' "$VAGRANT_PLUGINS" | grep -q '^vagrant-qemu '; then
+      ok "vagrant-qemu plugin $(version_of "$(printf '%s\n' "$VAGRANT_PLUGINS" | grep '^vagrant-qemu ')")"
     else
       fail "vagrant-qemu plugin not installed (make test boots the libvirt box with it)"
       fix "vagrant plugin install vagrant-qemu"
@@ -409,8 +415,8 @@ check_vagrant() {
       fail "cannot connect to libvirt ($uri)"
       fix "sudo systemctl enable --now libvirtd && sudo usermod -aG libvirt \$USER   # then log out and back in"
     fi
-    if printf '%s\n' "${plugins:-}" | grep -q '^vagrant-libvirt '; then
-      ok "vagrant-libvirt plugin $(version_of "$(printf '%s\n' "$plugins" | grep '^vagrant-libvirt ')")"
+    if printf '%s\n' "$VAGRANT_PLUGINS" | grep -q '^vagrant-libvirt '; then
+      ok "vagrant-libvirt plugin $(version_of "$(printf '%s\n' "$VAGRANT_PLUGINS" | grep '^vagrant-libvirt ')")"
     else
       fail "vagrant-libvirt plugin not installed (make test boots the libvirt box with it)"
       fix "$(install_hint libvirt-dev)"
@@ -444,6 +450,29 @@ check_virtualbox() {
     warn "VBoxManage not found: only the libvirt box will be built"
     fix "$(install_hint virtualbox)   # optional, for the virtualbox box"
   fi
+}
+
+# The vz box (VARIANT=docker) boots with vagrant-vz, which runs each VM as a
+# vfkit process on Apple's Virtualization framework: macOS only.
+check_vz() {
+  local need=${VZ:-none} report=warn
+  [ "$need" = none ] && return
+  [ "$HOST_OS" = macos ] || return
+  [ "${VARIANT:-}" = docker ] && report=fail
+  section "vz (make ... VARIANT=docker)"
+  if have vfkit; then
+    ok "vfkit $(version_of "$(vfkit --version 2>/dev/null)")"
+  else
+    $report "vfkit not found (vagrant-vz runs each VM with it)"; fix "$(install_hint vfkit)"
+  fi
+  if printf '%s\n' "$VAGRANT_PLUGINS" | grep -q '^vagrant-vz '; then
+    ok "vagrant-vz plugin $(version_of "$(printf '%s\n' "$VAGRANT_PLUGINS" | grep '^vagrant-vz ')")"
+  else
+    $report "vagrant-vz plugin not installed (make test VARIANT=docker boots the vz box with it)"
+    fix "vagrant plugin install vagrant-vz"
+  fi
+  note "not checked: make test VARIANT=docker needs a terminal with macOS Local"
+  note "Network access, or it fails with \"No route to host\""
 }
 
 # On Linux, KVM must not hold VT-x while it is idle, or VirtualBox VMs
@@ -496,6 +525,7 @@ doctor_main() {
     check_build_tools
     check_vagrant
     check_virtualbox
+    check_vz
     check_publish
     check_disk
   fi

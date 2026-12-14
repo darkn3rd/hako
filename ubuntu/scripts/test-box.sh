@@ -5,19 +5,33 @@
 #     units, and the VM comes back after a reboot
 #   - the kernel passes Moby's check-config.sh, Docker's modules load, and
 #     (unless DOCKER_TEST=0) Docker runs containers with networking
+#   - VARIANT=docker: Docker comes preinstalled (instead of being installed
+#     for the test), and the host reaches the Docker socket over SSH, as
+#     colima does
+#   - vz: the virtiofs synced folder works, and on Apple Silicon Rosetta
+#     runs amd64 containers
 # then destroy the VM.
 #
-#   scripts/test-box.sh PROVIDER(libvirt|virtualbox) CATALOG_URL VERSION
+#   [BOX=hako/ubuntu-26.04-docker VARIANT=docker] \
+#   scripts/test-box.sh PROVIDER(libvirt|virtualbox|vz) CATALOG_URL VERSION
 set -euo pipefail
 
 provider=$1 catalog_url=$2 version=$3
 # Vendored from moby/moby (see third_party/moby/README.md).
 check_config=$(cd "$(dirname "$0")/../../third_party/moby" && pwd)/check-config.sh
 # Runs as root in the guest, only for the Docker test.
-docker_install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io'
+docker_install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io
+systemctl enable --now docker'
 max_boot=${MAX_BOOT:-15}
+box=${BOX:-hako/ubuntu-26.04}
+variant=${VARIANT:-}
+# The docker box ships Docker CE, enabled: check it instead of installing.
+if [[ $variant == docker ]]; then
+  docker_install='systemctl is-enabled docker && systemctl is-active docker'
+fi
 
 case $provider in
+  vz)         vagrant_provider=vz ;;
   libvirt)    vagrant_provider=qemu ;;
   virtualbox) vagrant_provider=virtualbox ;;
   *) echo "unknown provider $provider" >&2; exit 2 ;;
@@ -31,22 +45,28 @@ trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$work
 # the repo can pick up an unrelated one in a parent directory.
 cd "$workdir"
 
-# A rebuilt box keeps its version number, so drop any cached copy first.
+# A rebuilt box keeps its version number, so drop any cached copy first,
+# for every provider: vagrant-vz also boots libvirt boxes, so a cached
+# libvirt copy would stand in for the vz box under test.
 # (No --architecture: Vagrant 2.4.9 then claims the architecture is not
 # installed, on arm64 and on amd64 alike.)
-if vagrant box list | grep -q "^hako/ubuntu-26.04 *($provider, $version"; then
-  vagrant box remove hako/ubuntu-26.04 --box-version "$version" \
-    --provider "$provider" --force
-fi
+for p in libvirt virtualbox vz; do
+  if vagrant box list | grep -q "^$box *($p, $version"; then
+    vagrant box remove "$box" --box-version "$version" --provider "$p" --force
+  fi
+done
 
 cat > "$workdir/Vagrantfile" <<VF
 Vagrant.configure("2") do |config|
-  config.vm.box         = "hako/ubuntu-26.04"
+  config.vm.box         = "$box"
   config.vm.box_url     = "$catalog_url"
   config.vm.box_version = "$version"
   if "$provider" == "virtualbox"
     # Checks the Guest Additions (vboxsf).
     config.vm.synced_folder ".", "/vagrant", type: "virtualbox"
+  elsif "$provider" == "vz"
+    # vagrant-vz's default type: virtiofs.
+    config.vm.synced_folder ".", "/vagrant"
   else
     config.vm.synced_folder ".", "/vagrant", disabled: true
   end
@@ -57,7 +77,12 @@ end
 VF
 
 start=$(date +%s)
-vagrant up --provider "$vagrant_provider"
+vagrant up --provider "$vagrant_provider" | tee "$workdir/up.log"
+# vagrant-vz must have booted the vz box itself (see above).
+if [[ $provider == vz ]] && ! grep -q "(vz format)" "$workdir/up.log"; then
+  echo "FAIL: vagrant-vz did not boot the vz box" >&2
+  exit 1
+fi
 echo "vagrant up took $(( $(date +%s) - start ))s"
 
 # Wait until systemd reports the boot as finished.
@@ -96,6 +121,9 @@ vagrant ssh -c 'set -e
 if [[ $provider == virtualbox ]]; then
   vagrant ssh -c 'set -e; mount -t vboxsf; test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
 fi
+if [[ $provider == vz ]]; then
+  vagrant ssh -c 'set -e; mount -t virtiofs; test -f /vagrant/Vagrantfile && echo "virtiofs shared folder: ok"'
+fi
 
 # A second boot must work too (no first-boot-only luck).
 vagrant reload
@@ -121,7 +149,6 @@ if [[ ${DOCKER_TEST:-1} == 1 ]]; then
   {
     printf '#!/usr/bin/env bash\nset -euxo pipefail\n%s\n' "$docker_install"
     cat <<'SH'
-systemctl enable --now docker
 docker info --format 'storage driver: {{.Driver}}, cgroup: {{.CgroupVersion}}'
 docker run --rm busybox wget -q --spider http://example.com
 echo "container egress: ok"
@@ -139,10 +166,42 @@ SH
   } > "$workdir/docker-test.sh"
   vagrant upload "$workdir/docker-test.sh" /tmp/docker-test.sh
   vagrant ssh -c 'sudo bash /tmp/docker-test.sh'
+
+  # Rosetta (vz on Apple Silicon; the box's Vagrantfile turns it on):
+  # hako-rosetta.service registers it with binfmt_misc, so an amd64 image
+  # runs without emulation.
+  if [[ $provider == vz && $(uname -m) == arm64 ]]; then
+    vagrant ssh -c 'set -e
+      systemctl is-active hako-rosetta
+      grep -q "^interpreter /mnt/rosetta/rosetta" /proc/sys/fs/binfmt_misc/rosetta
+      arch=$(docker run --rm --platform linux/amd64 busybox uname -m)
+      echo "amd64 container: uname -m = $arch"
+      [ "$arch" = x86_64 ]
+      echo "rosetta: ok"'
+  fi
+
+  # How colima reaches the engine: forward the guest's Docker socket to a
+  # host socket over SSH (20-hako-forwarding.conf allows it).
+  if [[ $variant == docker ]]; then
+    vagrant ssh-config > "$workdir/ssh-config"
+    host_sock="$workdir/docker.sock"
+    ssh -F "$workdir/ssh-config" -o ExitOnForwardFailure=yes -N \
+      -L "$host_sock:/var/run/docker.sock" default &
+    fwd_pid=$!
+    ok=
+    for _ in $(seq 1 20); do
+      if [[ $(curl -fsS --unix-socket "$host_sock" http://d/_ping 2>/dev/null) == OK ]]; then ok=1; break; fi
+      sleep 0.5
+    done
+    kill "$fwd_pid" 2>/dev/null || true
+    wait "$fwd_pid" 2>/dev/null || true
+    [[ -n $ok ]] || { echo "FAIL: no Docker API reply over the forwarded socket" >&2; exit 1; }
+    echo "docker socket over ssh: ok"
+  fi
 fi
 
 if awk -v s="$seconds" -v m="$max_boot" 'BEGIN { exit !(s > m) }'; then
   echo "FAIL: boot took ${seconds}s, over ${max_boot}s" >&2
   exit 1
 fi
-echo "PASS: hako/ubuntu-26.04 $version ($provider)"
+echo "PASS: $box $version ($provider)"
