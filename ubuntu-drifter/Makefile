@@ -14,7 +14,7 @@ OS_VERSION := 26.04
 NAME       := $(OS)-drifter-$(OS_VERSION)
 BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
-PROVIDERS  ?= vz libvirt
+PROVIDERS  ?= libvirt vz
 MAX_BOOT   ?= 15
 # 0 skips installing Docker and running containers in make test.
 DOCKER_TEST ?= 1
@@ -62,7 +62,9 @@ all: build test
 init:
 	cd packer && packer init .
 
-build: init $(addprefix build-,$(PROVIDERS))
+# libvirt first: the vz and virtualbox boxes are made from its image, so
+# building them first would package the previous build's image.
+build: init $(addprefix build-,$(filter libvirt,$(PROVIDERS)) $(filter-out libvirt,$(PROVIDERS)))
 
 build-libvirt:
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) .
@@ -87,7 +89,7 @@ local-catalog:
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
+	@$(foreach p,$(PROVIDERS),BOX=$(BOX) MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
 	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
 # Update the committed catalog with the release download URLs + checksums.
