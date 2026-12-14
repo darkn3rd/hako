@@ -6,7 +6,7 @@
 #
 # Catalogs (*.json) stay at the repo root, where GitHub Pages serves them.
 
-DISTROS := ubuntu archlinux gentoo rockylinux almalinux debian
+DISTROS := ubuntu ubuntu-drifter archlinux gentoo rockylinux almalinux debian
 
 .PHONY: $(DISTROS) clean
 

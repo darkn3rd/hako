@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount Rosetta virtiofs share and register binfmt_misc (:OCF)
+ConditionArchitecture=arm64
+After=local-fs.target systemd-modules-load.service
+Before=containerd.service docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/drifter-rosetta.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -55,7 +55,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_name=$(OS) \
                -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var qemu_share_dir=$(QEMU_SHARE)
 
-.PHONY: all init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean
+.PHONY: all init build build-libvirt build-virtualbox build-vz test local-catalog catalog check-size publish clean
 
 all: build test
 
@@ -72,6 +72,10 @@ build-libvirt:
 build-virtualbox: $(LIBVIRT_IMAGE)
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) .
+
+# Native vagrant-vz box: converts the finished libvirt qcow2 image to raw.
+build-vz: $(LIBVIRT_IMAGE)
+	scripts/make-vz-box.sh $(LIBVIRT_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,vz)
 
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt
