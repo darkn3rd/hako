@@ -11,6 +11,14 @@
           "url": "https://github.com/darkn3rd/hako/releases/download/ubuntu-26.04-docker-v2026.12.14/ubuntu-26.04-docker-2026.12.14-vz-amd64.box",
           "checksum_type": "sha256",
           "checksum": "c3fe3e224d8ea4ba329c0c1a690ca72b85b4a11c5bdeac9e8fa475b769870ea9"
+        },
+        {
+          "name": "vz",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/ubuntu-26.04-docker-v2026.12.14/ubuntu-26.04-docker-2026.12.14-vz-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "415f6ab6f5372d9369b729e643742e5167d0a11e791a7a490301b348c294400f"
         }
       ]
     }
