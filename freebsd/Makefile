@@ -19,6 +19,8 @@ OS_VERSION := 15.1
 NAME       := $(OS)-$(OS_VERSION)
 BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
+# Completes "built from ..." in the release notes.
+IMAGE_SOURCE := the FreeBSD BASIC-CLOUDINIT VM image
 # Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
 # installed (KVM is the usual hypervisor there).
 ifeq ($(shell uname -s),Darwin)
@@ -153,7 +155,7 @@ $(LIBVIRT_IMAGE):
 # Local catalog with file:// URLs to the boxes in boxes/ (not committed).
 local-catalog:
 	rm -f $(LOCAL_CATALOG)
-	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
+	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
@@ -163,7 +165,7 @@ test: local-catalog
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
-	@$(foreach p,$(PROVIDERS),scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
+	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
@@ -175,18 +177,19 @@ check-size:
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done
 
-# Upload the boxes to the GitHub release $(TAG) (created if needed) and
-# update $(CATALOG). Commit and push the catalog afterwards.
+# Upload the boxes to the GitHub release $(TAG) (created if needed), then
+# update $(CATALOG), so a failed or interrupted upload leaves the catalog
+# untouched. Commit and push the catalog afterwards.
 publish: check-size
 	@git fetch -q origin main
 	@if [ -n "$$(git rev-list HEAD..origin/main -- $(CATALOG))" ]; then \
 	  echo "origin/main has $(CATALOG) changes this checkout lacks; pull first." >&2; exit 1; \
 	fi
-	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
 	gh release view $(TAG) --repo $(REPO) >/dev/null 2>&1 || \
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
-	scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) | \
+	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
+	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
 
