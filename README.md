@@ -16,6 +16,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
+| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -24,14 +25,14 @@ an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
 [`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), `archlinux.json`, `gentoo.json`,
-`fedora-45.json` and `alpine-3.24.json` (created by the corresponding distro's first `make publish` if absent)
+`fedora-45.json`, `alpine-3.24.json` and `freebsd-15.1.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
-[`almalinux/`](almalinux), [`debian/`](debian), [`fedora/`](fedora) and [`alpine/`](alpine).
+[`almalinux/`](almalinux), [`debian/`](debian), [`fedora/`](fedora), [`alpine/`](alpine) and [`freebsd/`](freebsd).
 The rest of this README describes the Ubuntu box;
 see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux),
-[AlmaLinux](#almalinux), [Debian](#debian), [Fedora](#fedora) and [Alpine Linux](#alpine-linux) for how those differ, and
+[AlmaLinux](#almalinux), [Debian](#debian), [Fedora](#fedora), [Alpine Linux](#alpine-linux) and [FreeBSD](#freebsd) for how those differ, and
 [gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
@@ -205,7 +206,7 @@ Additions. They still can't run VMs at the same time.
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora and Alpine Linux: macOS or Linux,
+  only; Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora, Alpine Linux and FreeBSD: macOS or Linux,
   arm64 or amd64), and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
@@ -827,6 +828,48 @@ cd alpine && make                       # build, then test (or from the root: ma
 make alpine-publish
 ```
 
+## FreeBSD
+
+`freebsd/` builds `hako/freebsd-15.1` from FreeBSD's official
+BASIC-CLOUDINIT VM image (UFS), whose `nuageinit` reads the NoCloud seed.
+See [`freebsd/README.md`](freebsd/README.md) for what was tested and the
+challenges met building the box. The differences from the Ubuntu box:
+
+- **arm64 and amd64**, one box name, each built natively, with libvirt and
+  VirtualBox boxes.
+- **The image is xz-compressed**, which Packer cannot read: `make build`
+  downloads it, checks its SHA-256 from the release's `CHECKSUM.SHA256`,
+  and unpacks it into `~/.cache/hako/freebsd` (`IMAGE_CACHE`), reusing it
+  while it matches. `xz` is needed on the host (`mise run deps` installs it).
+- **Updated at build time:** the base system with `pkg` (FreeBSD 15 installs
+  it as packages) or `freebsd-update`, and packages with `pkg upgrade`; the
+  VM then reboots into the updated system.
+- **sudo** comes from packages (Vagrant needs it), and **sh** is the login
+  shell: the box Vagrantfile sets `config.ssh.shell = "sh"`.
+- **Shared folders use rsync** (set in the box Vagrantfile): Vagrant cannot
+  mount VirtualBox shared folders in a FreeBSD guest. rsync is in the box.
+- **Networking:** DHCP on every NIC (`ifconfig_DEFAULT`), in the background.
+  The VirtualBox VM has an Intel 82540EM NIC (`em0`): FreeBSD attaches no
+  driver to VirtualBox's virtio NIC on Arm.
+- **VirtualBox guest support:** VBoxService from
+  `virtualbox-ose-additions-nox11` on amd64 (it is not built for arm64).
+  The amd64 VirtualBox box also sets `hw.efi.poweroff="0"`: under
+  VirtualBox's x86 UEFI firmware FreeBSD's EFI power-off call never returns,
+  so `shutdown -p` (and `vagrant halt`) hung; ACPI power-off works.
+- **Per-VM identity:** SSH host keys and the host id are made on each VM's
+  first boot. No boot menu wait (`autoboot_delay=0`).
+- **Boot time** is measured from `kern.boottime` to sshd's start. FreeBSD
+  is not Linux, so there is no container check.
+
+Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot to sshd
+4.0 s, `vagrant up` 20 s, box 0.90 GB; VirtualBox boot to sshd
+6.0 s, `vagrant up` 26 s, box 0.87 GB.
+
+```bash
+cd freebsd && make                      # build, then test (or from the root: make freebsd-all)
+make freebsd-publish
+```
+
 ## Layout
 
 ```
@@ -839,6 +882,7 @@ almalinux-10.json      AlmaLinux box catalog (created by the first publish)
 debian-13.json         Debian box catalog (created by the first publish)
 fedora-45.json         Fedora box catalog (created by the first publish)
 alpine-3.24.json       Alpine Linux box catalog (created by the first publish)
+freebsd-15.1.json      FreeBSD box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
@@ -847,6 +891,7 @@ almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)
 fedora/                Fedora 45 box (same layout)
 alpine/                Alpine Linux 3.24 box (same layout)
+freebsd/               FreeBSD 15.1 box (same layout)
 scripts/               shared by every distro: catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
