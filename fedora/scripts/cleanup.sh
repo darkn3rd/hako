@@ -35,9 +35,20 @@ rm -f /root/.bash_history /home/vagrant/.bash_history
 # QEMU (discard=unmap) honours TRIM. VirtualBox ignores TRIM on VMDK disks,
 # so there the free space is zero-filled (only the VirtualBox build has the
 # Guest Additions).
+#
+# The root file system is Btrfs mounted with compress=zstd, which would
+# compress the zeros: dd then writes many times the free space before the
+# disk is full, and the blocks it leaves behind hold compressed data, not
+# zeros, so the VMDK ends up with every block allocated (a 64 GB import on
+# each vagrant up). chattr +C (no copy-on-write, which on Btrfs also means
+# no compression) on the still-empty file makes dd write real zeros. It
+# fails harmlessly on file systems without the attribute (the ESP's vfat).
 if compgen -G '/opt/VBoxGuestAdditions-*' >/dev/null; then
   for fs in / /boot /boot/efi; do
     mountpoint -q "$fs" || [[ $fs == / ]] || continue
+    rm -f "$fs/ZERO"
+    touch "$fs/ZERO"
+    chattr +C "$fs/ZERO" 2>/dev/null || true
     dd if=/dev/zero of="$fs/ZERO" bs=4M status=none || true
     sync
     rm -f "$fs/ZERO"

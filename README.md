@@ -743,7 +743,9 @@ make debian-fixtures-test FIXTURES=virtualbox-uefi PROVIDERS=virtualbox
 
 `fedora/` builds `hako/fedora-45` from Fedora's official Cloud Base Generic
 image (`Fedora-Cloud-Base-Generic-45-<compose>.<arch>.qcow2`: Btrfs root,
-NetworkManager, SELinux enforcing). The differences from the Ubuntu box:
+NetworkManager, SELinux enforcing). See [`fedora/README.md`](fedora/README.md)
+for what was tested and the challenges met building the box. The
+differences from the Ubuntu box:
 
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes. `make build` reads the image name and its SHA-256 from
