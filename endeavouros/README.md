@@ -23,12 +23,12 @@ repository added on top. The box has no desktop and boots to
 | macOS, Apple Silicon | arm64 | VirtualBox | UEFI | passes, boot 8.8 s |
 | macOS, Intel | amd64 | vagrant-qemu | BIOS, UEFI | passes, boot 12.8 s |
 | macOS, Intel | amd64 | VirtualBox | UEFI | passes, boot 12.1 s |
-| Linux (Pop!_OS 22.04) | amd64 | vagrant-libvirt | BIOS, UEFI | passes, boot 10.7 s |
-| Linux (Pop!_OS 22.04) | amd64 | VirtualBox | BIOS, UEFI | passes, boot 11.7 s |
+| Linux (Pop!_OS 22.04) | amd64 | vagrant-libvirt | BIOS, UEFI | passes, boot 8.5 s |
+| Linux (Pop!_OS 22.04) | amd64 | VirtualBox | BIOS, UEFI | passes, boot 10.3 to 13.7 s |
 
 `make test` includes Docker's kernel check and fails a boot slower than 15 s
-(`MAX_BOOT`). About 5 s of every first boot is pacman's keyring being made
-for that VM. The amd64 disk is hybrid: each BIOS and UEFI mode listed was
+(`MAX_BOOT`). About 4 s of every first boot is pacman's keyring being made
+for that VM (see below). The amd64 disk is hybrid: each BIOS and UEFI mode listed was
 booted with the firmware set in the Vagrantfile, checked inside the guest
 (`/sys/firmware/efi`) and checked again after `vagrant reload`. The arm64
 results are from an Apple Silicon Mac with VirtualBox 7.2.22; the amd64
@@ -87,3 +87,36 @@ and with them the transaction.
 **Fix.** For the build only, the mirror the keyring is fetched from
 (belnet) goes first in the list. The packaged mirror list is put back,
 unchanged, before the box is finished.
+
+### A slow first boot from the pacman keyring
+
+**Symptom.** One amd64 VirtualBox `make test` run failed with a 15.3 s
+boot, just over `MAX_BOOT`. Other runs of the same box took 10.5 to 14.4 s,
+and EndeavourOS was the slowest box under every provider.
+
+**Cause.** `systemd-analyze` put almost all of the time in
+`hako-pacman-init.service`, which gives each VM its own pacman master key
+and signs the trusted packager keys with it. sshd waits for it, so a
+provisioner's first `pacman` command finds the keyring ready; without the
+unit, sshd was ready at 1.6 s (libvirt) and 3.7 s (VirtualBox). The unit
+took 5.8 s under libvirt and 8.7 s under VirtualBox:
+
+| Step | Time (libvirt, 1 vCPU) |
+|---|---|
+| `pacman-key --init`: a 4096-bit RSA master key | 1.7 to 2.7 s |
+| `--populate`: sign the 12 trusted keys (5 Arch, 7 EndeavourOS) | about 4 s |
+| Disable the revoked keys, update the trust database | 0.4 s |
+
+The Arch box signs only Arch's 5 trusted keys, which is why EndeavourOS is
+slower.
+
+**Fix.** The unit makes the master key itself first, as ed25519, which
+takes milliseconds; `pacman-key --init` then keeps it instead of making an
+RSA key. The keyring ends up the same: 190 keys, the 12 trusted keys
+signed. The key is still made on each VM's first boot, since a package
+signed with it would be trusted. Under libvirt the unit now takes 4.4 s and
+the boot 7.6 s (was 9.1 s). Under VirtualBox userspace dropped to 6.7 to
+8.5 s (was 7.8 to 11.8 s) and three runs in a row passed (12.4 to 13.7 s),
+but the kernel and initrd times there vary by a few seconds from run to
+run, so that box still runs closer to the limit than the others. Signing
+the 12 keys is now most of the unit's time.

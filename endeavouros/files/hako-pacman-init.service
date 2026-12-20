@@ -23,8 +23,16 @@ Description=Initialize the pacman keyring on first boot
 Before=sshd.service cloud-final.service archlinux-keyring-wkd-sync.service
 ConditionPathExists=!/etc/pacman.d/gnupg/trustdb.gpg
 
+#
+# The master key is made first, as ed25519: pacman-key --init makes an RSA
+# key otherwise, which took about 2 to 3 s of the boot (it skips that when a
+# secret key exists). The key is only used to sign the trusted keys locally,
+# as pacman-key's own would be. Signing those 12 keys is now the slow part
+# (about 4 s on one vCPU), and sshd still waits for it, so that a provisioner's
+# first pacman command finds the keyring ready.
 [Service]
 Type=oneshot
+ExecStart=/bin/sh -c 'g="gpg --homedir /etc/pacman.d/gnupg --no-permission-warning --batch"; $g --list-secret-keys 2>/dev/null | grep -q "^sec" || $g --passphrase "" --quick-gen-key "Pacman Keyring Master Key <pacman@localhost>" ed25519 sign never'
 ExecStart=/usr/bin/pacman-key --init
 ExecStart=/usr/bin/pacman-key --populate-from /usr/local/share/hako/pacman-keyrings --populate
 
