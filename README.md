@@ -16,7 +16,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -25,7 +25,7 @@ an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
 [`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), `archlinux.json`, `gentoo.json`,
-`fedora-45.json` and `alpine-3.24.json` (created by the corresponding distro's first `make publish` if absent)
+`fedora-45.json`, `alpine-3.24.json` and `freebsd-15.1.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
@@ -832,7 +832,8 @@ make alpine-publish
 
 `freebsd/` builds `hako/freebsd-15.1` from FreeBSD's official
 BASIC-CLOUDINIT VM image (UFS), whose `nuageinit` reads the NoCloud seed.
-The differences from the Ubuntu box:
+See [`freebsd/README.md`](freebsd/README.md) for what was tested and the
+challenges met building the box. The differences from the Ubuntu box:
 
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes.
