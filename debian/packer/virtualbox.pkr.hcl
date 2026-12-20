@@ -17,6 +17,15 @@ source "virtualbox-ovf" "virtualbox" {
   vboxmanage = [
     ["modifyvm", "{{ .Name }}", "--cpus", "${var.cpus}", "--memory", "${var.memory}"],
   ]
+  # Ship a blank UEFI variable store. After the build's boot it holds Boot####
+  # entries for this VM's disk and NIC. `vagrant up` clones the disk (new
+  # serial) but keeps the box's MAC, so the firmware drops the stale disk entry
+  # and re-adds it after the still-valid PXE entries: every first boot then sits
+  # through PXE over IPv4 and IPv6 (about two minutes) before the disk. A blank
+  # store makes the firmware enumerate the boot options afresh, disk first.
+  vboxmanage_post = [
+    ["modifynvram", "{{ .Name }}", "inituefivarstore"],
+  ]
 
   communicator         = "ssh"
   ssh_username         = "vagrant"
