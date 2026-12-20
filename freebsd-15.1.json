@@ -1,0 +1,42 @@
+{
+  "name": "hako/freebsd-15.1",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/freebsd-15.1-v2026.12.20/freebsd-15.1-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "21caa951eb0fa1e7801379884144069c5a0b37829a9d5ed49d0bd72085a6e48f"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/freebsd-15.1-v2026.12.20/freebsd-15.1-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "83ef816bb63ce8d4c8b5b0b33addd408dc99b7288eda114053795c253760e083"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/freebsd-15.1-v2026.12.20/freebsd-15.1-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "2c213451bf283ccc1aec1a013c85c3eb2e984b8c10a524f08858fab3d68e791a"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/freebsd-15.1-v2026.12.20/freebsd-15.1-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "790b04c58bdfadf043d0139333b52cc1dd3afd9ad27050d69146bb56e0f7f1c1"
+        }
+      ]
+    }
+  ]
+}
