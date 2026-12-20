@@ -58,20 +58,38 @@ case $(uname -m) in
 esac
 
 # GPT: a 512 MB EFI system partition (mounted at /boot, so systemd-boot
-# reads the kernels from it) and an ext4 root.
-sfdisk "$disk" <<'PART'
+# reads the kernels from it) and an ext4 root. On x86_64 the disk is hybrid
+# BIOS/UEFI, since vagrant-libvirt and vagrant-qemu boot x86_64 guests with
+# BIOS unless told otherwise: a 1 MiB BIOS boot partition for GRUB's core
+# image goes in the gap before the ESP (partition 3, so the ESP and root
+# stay 1 and 2).
+if [ "$arch" = x86_64 ]; then
+  sfdisk "$disk" <<'PART'
+label: gpt
+first-lba: 34
+start=2048, size=512MiB, type=uefi, name=ESP
+type=linux, name=root
+start=34, size=2014, type=21686148-6449-6E6F-744E-656564454649, name=biosboot
+PART
+else
+  sfdisk "$disk" <<'PART'
 label: gpt
 size=512MiB, type=uefi, name=ESP
 type=linux, name=root
 PART
+fi
 udevadm settle
 mkfs.vfat -F 32 -n BOOT "${disk}1"
 mkfs.ext4 -q -L root "${disk}2"
 mnt=/mnt
 mount "${disk}2" "$mnt"
-# /boot is left out: the kernel is (re)installed by pacman onto the ESP.
-bsdtar -xpf rootfs.tar -C "$mnt" --numeric-owner --strip-components "$strip" --exclude '*/boot/*' --exclude 'boot/*'
+# The tarball's /boot is emptied: the kernel is (re)installed by pacman
+# onto the ESP. (Not with an --exclude pattern: bsdtar's * also matches /,
+# so '*/boot/*' left out /usr/lib/systemd/boot too, systemd-boot's EFI
+# binaries, and bootctl then installed nothing.)
+bsdtar -xpf rootfs.tar -C "$mnt" --numeric-owner --strip-components "$strip"
 rm -f rootfs.tar rootfs.tar.sig
+rm -rf "$mnt/boot"
 mkdir -p "$mnt/boot"
 mount -o umask=0077 "${disk}1" "$mnt/boot"
 
@@ -117,6 +135,9 @@ FSTAB
 # boots without NVRAM boot entries; no menu wait. (bootctl cannot check the
 # partition type from the chroot.)
 in_root env SYSTEMD_RELAX_ESP_CHECKS=1 bootctl --esp-path=/boot install --no-variables
+# In a chroot bootctl succeeds even when it copied nothing: check.
+case $arch in x86_64) efi=BOOTX64.EFI ;; aarch64) efi=BOOTAA64.EFI ;; esac
+test -s "$mnt/boot/EFI/BOOT/$efi"
 printf 'default endeavouros.conf\ntimeout 0\neditor no\n' > "$mnt/boot/loader/loader.conf"
 cat > "$mnt/boot/loader/entries/endeavouros.conf" <<ENTRY
 title   EndeavourOS
@@ -124,6 +145,30 @@ linux   /$image
 initrd  /initramfs-linux.img
 options root=UUID=$root_uuid rw
 ENTRY
+
+# BIOS boot on x86_64: GRUB's core image in the BIOS boot partition (and the
+# disk's first sector), reading a fixed grub.cfg on the ESP that boots the
+# same kernel and initramfs as the systemd-boot entry. Arch keeps those file
+# names across kernel upgrades, so the file never needs regenerating. Text
+# console only: GRUB's graphical terminal resets BIOS VMs that have no video
+# device (vagrant-qemu runs QEMU with -vga none).
+if [ "$arch" = x86_64 ]; then
+  in_root pacman -S --noconfirm --needed grub
+  in_root grub-install --target=i386-pc --boot-directory=/boot "$disk"
+  cat > "$mnt/boot/grub/grub.cfg" <<GRUB
+# BIOS boot of the hako EndeavourOS box (UEFI boots with systemd-boot).
+# Written once when the box was built; the paths below survive kernel upgrades.
+set timeout=0
+terminal_output console
+insmod part_gpt
+insmod fat
+search --no-floppy --fs-uuid --set=root $esp_uuid
+menuentry 'EndeavourOS' {
+  linux /$image root=UUID=$root_uuid rw
+  initrd /initramfs-linux.img
+}
+GRUB
+fi
 ls -l "$mnt/boot" "$mnt/boot/EFI/BOOT"
 
 # Locale, time zone, host name.
@@ -179,6 +224,15 @@ if [ "$arch" = aarch64 ]; then
   sed -i 's/^#\?IgnorePkg *=.*/IgnorePkg = linux-eos-arm linux-eos-arm-headers/' "$mnt/etc/pacman.conf"
   grep -q '^IgnorePkg = linux-eos-arm' "$mnt/etc/pacman.conf"
 fi
+# For the build, the mirror the keyring came from goes first: the packaged
+# list is alphabetical by country, and pacman fails the whole transaction
+# when the first mirror stalls (it did, more than once). The packaged list
+# is put back below, untouched.
+eos_list=$mnt/etc/pacman.d/endeavouros-mirrorlist
+cp -p "$eos_list" "$work/endeavouros-mirrorlist"
+eos_server="${eos_mirror%/endeavouros/$arch}/\$repo/\$arch"
+sed -i "0,/^Server/s||Server = $eos_server\n&|" "$eos_list"
+grep -m1 '^Server' "$eos_list"
 in_root pacman -Syu --noconfirm
 in_root pacman -S --noconfirm --needed eos-hooks eos-update eos-rankmirrors yay
 in_root pacman -Q "$kernel"
@@ -195,6 +249,7 @@ VERSION=$HAKO_VERSION
 ROOTFS=$source
 REL
 
+cp -p "$work/endeavouros-mirrorlist" "$eos_list"
 sed -i 's/^#CheckSpace/CheckSpace/' "$mnt/etc/pacman.conf"
 in_root pacman -Scc --noconfirm
 ln -sf /run/systemd/resolve/stub-resolv.conf "$mnt/etc/resolv.conf"

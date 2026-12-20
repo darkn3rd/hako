@@ -940,7 +940,9 @@ make nixos-publish
 `endeavouros/` builds `hako/endeavouros`. EndeavourOS has no cloud image
 (its ISO boots a graphical installer), but it is Arch Linux plus its own
 repository and tools, and EndeavourOS ARM is installed that way on top of
-Arch Linux ARM. The build does the same in two steps:
+Arch Linux ARM. See [`endeavouros/README.md`](endeavouros/README.md) for
+what was tested and the challenges met building the box. The build does the
+same in two steps:
 
 1. **Install** (`make build-installer`): a helper VM booted from Debian's
    generic cloud image, with a second empty disk, unpacks an Arch root file
@@ -970,6 +972,12 @@ The differences from the Ubuntu box:
 - **systemd-boot** at the removable-media path, with no menu wait, as on a
   UEFI EndeavourOS install; mkinitcpio rather than dracut. Boots to
   `multi-user.target`.
+- **Hybrid BIOS/UEFI on amd64:** vagrant-libvirt and vagrant-qemu boot
+  x86_64 guests with BIOS unless the Vagrantfile sets UEFI firmware, so the
+  amd64 disk also has a 1 MiB BIOS boot partition with GRUB (`i386-pc`).
+  Its fixed `grub.cfg` boots the same `/vmlinuz-linux` and
+  `/initramfs-linux.img` as the systemd-boot entry, names that kernel
+  upgrades keep. UEFI boots with systemd-boot; arm64 is UEFI only.
 - **Kernel:** Arch's `linux` on amd64; on arm64, Arch Linux ARM's generic
   `linux-aarch64`, kept with `IgnorePkg`. EndeavourOS ARM's own
   `linux-eos-arm` (made for its supported boards) would replace it, and it
