@@ -5,7 +5,8 @@
 #     kernel, no crashed OpenRC services, the shared folder (vboxsf on x86
 #     VirtualBox, rsync on arm64 VirtualBox), and the VM comes back after a
 #     reboot
-#   - the kernel passes Moby's check-config.sh (containers can run) and
+#   - the kernel passes Moby's check-config.sh (containers can run; on
+#     x86_64 only the legacy iptables tables may be missing, see below) and
 #     Docker's kernel modules load (Docker itself is not installed)
 # then destroy the VM.
 #
@@ -129,17 +130,48 @@ vagrant ssh -c 'test -z "$(sudo rc-status --crashed || true)" && uptime'
 # Containers: every kernel feature Docker requires must be configured
 # (Moby's check-config.sh exits non-zero otherwise), and the modules must
 # really be on disk (check-config only reads the kernel config).
+#
+# One exception, on x86_64: Alpine's x86_64 kernels (linux-virt and
+# linux-lts) leave out the legacy iptables tables (no
+# CONFIG_NETFILTER_XTABLES_LEGACY, so no CONFIG_IP_NF_FILTER, _NAT, ...),
+# which check-config.sh lists as required; the aarch64 kernel has them.
+# Alpine's iptables is iptables-nft, so Docker goes through nf_tables and
+# nft_compat instead (Docker 29 runs containers, publishes ports and makes
+# user networks on this box that way). So on x86_64 only those
+# CONFIG_IP_NF_* and CONFIG_IP6_NF_* items may be missing, and the modules
+# checked are the nf_tables ones Docker loads there.
 vagrant upload "$check_config" /tmp/check-config.sh
 # (Alpine has no zgrep, and BusyBox zcat only reads compressed files, so
 # check-config.sh gets a gzipped copy of /boot/config-<version>.)
-vagrant ssh -c 'sudo gzip -c "/boot/config-$(uname -r)" > /tmp/config.gz && sudo NO_COLOR=1 sh /tmp/check-config.sh /tmp/config.gz'
-vagrant ssh -c 'set -e
-  for m in overlay veth bridge br_netfilter nf_nat nf_conntrack nf_tables nft_compat \
-           xt_conntrack xt_addrtype xt_MASQUERADE xt_mark ip_tables iptable_filter \
-           iptable_nat ip6_tables ip6table_filter ip6table_nat; do
-    sudo modprobe "$m" || { echo "FAIL: cannot load kernel module $m" >&2; exit 1; }
+cc_status=0
+cc_out=$(vagrant ssh -c 'sudo gzip -c "/boot/config-$(uname -r)" > /tmp/config.gz && sudo NO_COLOR=1 sh /tmp/check-config.sh /tmp/config.gz') || cc_status=$?
+printf '%s\n' "$cc_out"
+if (( cc_status != 0 )); then
+  # The required features are the "Generally Necessary" section.
+  missing=$(printf '%s\n' "$cc_out" | tr -d '\r' |
+    sed -n '/^Generally Necessary:/,/^Optional Features:/s/^[[:space:]]*- \(CONFIG_[A-Z0-9_]*\): missing.*/\1/p')
+  if [[ $(uname -m) == x86_64 ]]; then
+    missing=$(printf '%s\n' "$missing" | grep -Ev '^CONFIG_IP6?_NF_' || true)
+  fi
+  if [[ -n $missing ]] || ! grep -q '^Generally Necessary:' <<<"$cc_out"; then
+    echo "FAIL: check-config.sh: required kernel features missing:" $missing >&2
+    exit 1
+  fi
+  echo "check-config.sh: only the legacy iptables tables are missing (x86_64; Docker uses nf_tables)"
+fi
+
+docker_modules="overlay veth bridge br_netfilter nf_nat nf_conntrack nf_tables nft_compat
+  xt_conntrack xt_addrtype xt_MASQUERADE xt_mark"
+if [[ $(uname -m) == x86_64 ]]; then
+  docker_modules+=" nft_chain_nat xt_nat xt_tcpudp"
+else
+  docker_modules+=" ip_tables iptable_filter iptable_nat ip6_tables ip6table_filter ip6table_nat"
+fi
+vagrant ssh -c "set -e
+  for m in $(echo $docker_modules); do
+    sudo modprobe \"\$m\" || { echo \"FAIL: cannot load kernel module \$m\" >&2; exit 1; }
   done
-  echo "docker kernel modules: ok"'
+  echo 'docker kernel modules: ok'"
 
 if awk -v s="$seconds" -v m="$max_boot" 'BEGIN { exit !(s > m) }'; then
   echo "FAIL: boot took ${seconds}s, over ${max_boot}s" >&2

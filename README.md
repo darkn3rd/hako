@@ -801,12 +801,20 @@ kernel, Limine boot loader). The differences from the Ubuntu box:
 - **VirtualBox shared folders:** mainline Linux builds the VirtualBox guest
   modules (`vboxguest`, `vboxsf`) only for x86, and the Guest Additions
   installer needs glibc. On amd64 the kernel's modules mount the shared
-  folder and Alpine's `virtualbox-guest-additions` package adds VBoxService;
-  on arm64 the box's Vagrantfile uses an rsync shared folder instead.
+  folder and Alpine's `virtualbox-guest-additions` package adds VBoxService
+  (its `mount.vboxsf` helper is removed: it ignores Vagrant's `uid`/`gid`
+  options, which left `/vagrant` readable only by root); on arm64 the box's
+  Vagrantfile uses an rsync shared folder instead.
 - **Boot time** is measured from kernel start to sshd's start (OpenRC has
   no `systemd-analyze`).
 - **Containers**: `make test` runs Moby's `check-config.sh` and loads
-  Docker's kernel modules; Docker itself is not installed.
+  Docker's kernel modules; Docker itself is not installed. Alpine's x86_64
+  kernels leave out the legacy iptables tables (`CONFIG_IP_NF_FILTER`,
+  `CONFIG_IP_NF_NAT`, ...) that `check-config.sh` requires, so on amd64 the
+  test allows only those to be missing and loads the nf_tables modules
+  instead: Alpine's iptables is iptables-nft, and Docker 29 runs
+  containers, publishes ports and makes user networks on the amd64 box that
+  way.
 
 Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) kernel to sshd
 8.5 s, `vagrant up` 18 s, box 0.13 GB; VirtualBox kernel to sshd
