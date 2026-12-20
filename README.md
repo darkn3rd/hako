@@ -16,7 +16,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
+| `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/nixos-26.05`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 
@@ -26,8 +26,8 @@ emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
-[`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), `archlinux.json`, `gentoo.json`,
-`fedora-45.json`, `alpine-3.24.json`, `freebsd-15.1.json`, `nixos-26.05.json` and `endeavouros.json` (created by the corresponding distro's first `make publish` if absent)
+[`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), [`freebsd-15.1.json`](freebsd-15.1.json), `archlinux.json`, `gentoo.json`,
+`fedora-45.json`, `alpine-3.24.json`, `nixos-26.05.json` and `endeavouros.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
