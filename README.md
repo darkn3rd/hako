@@ -15,7 +15,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
-| `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -782,7 +782,9 @@ make fedora-publish
 
 `alpine/` builds `hako/alpine-3.24` from Alpine's official cloud-init image
 (`alpine-3.24.<n>-<arch>-cloudinit-r<n>.qcow2`: OpenRC, the `linux-virt`
-kernel, Limine boot loader). The differences from the Ubuntu box:
+kernel, Limine boot loader). See [`alpine/README.md`](alpine/README.md) for what
+was tested and the challenges met building the box. The differences from
+the Ubuntu box:
 
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes. `make build` looks up the newest point release and image
