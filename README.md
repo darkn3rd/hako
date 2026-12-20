@@ -852,6 +852,9 @@ The differences from the Ubuntu box:
   driver to VirtualBox's virtio NIC on Arm.
 - **VirtualBox guest support:** VBoxService from
   `virtualbox-ose-additions-nox11` on amd64 (it is not built for arm64).
+  The amd64 VirtualBox box also sets `hw.efi.poweroff="0"`: under
+  VirtualBox's x86 UEFI firmware FreeBSD's EFI power-off call never returns,
+  so `shutdown -p` (and `vagrant halt`) hung; ACPI power-off works.
 - **Per-VM identity:** SSH host keys and the host id are made on each VM's
   first boot. No boot menu wait (`autoboot_delay=0`).
 - **Boot time** is measured from `kern.boottime` to sshd's start. FreeBSD
