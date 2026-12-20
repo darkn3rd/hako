@@ -13,13 +13,32 @@
     ./hako-provider.nix
   ] ++ lib.optional (builtins.pathExists ./vagrant.nix) ./vagrant.nix;
 
-  # systemd-boot at the removable-media path (EFI/BOOT/BOOT*.EFI), so the
-  # box boots without NVRAM boot entries (Vagrant providers start from
-  # fresh firmware variables). No menu wait.
-  boot.loader.systemd-boot.enable = true;
+  # The boot loader goes at the removable-media path (EFI/BOOT/BOOT*.EFI),
+  # so the box boots without NVRAM boot entries (Vagrant providers start
+  # from fresh firmware variables). No menu wait.
+  #
+  # arm64 boots UEFI only: systemd-boot. x86_64 boots BIOS or UEFI
+  # (vagrant-libvirt and vagrant-qemu use BIOS for x86_64 guests unless
+  # told otherwise), so it uses GRUB, which can do both: NixOS installs it
+  # for EFI ("nodev": no BIOS install, so no disk device name to get wrong
+  # between hypervisors) and writes /boot/grub/grub.cfg on every rebuild;
+  # the BIOS core image in the disk's BIOS boot partition, installed once
+  # when the box was built, reads that same file. Text console only: GRUB's
+  # graphical terminal resets BIOS VMs that have no video device
+  # (vagrant-qemu runs QEMU with -vga none).
   boot.loader.efi.canTouchEfiVariables = false;
   boot.loader.timeout = 0;
+  boot.loader.systemd-boot.enable = !pkgs.stdenv.hostPlatform.isx86_64;
   boot.loader.systemd-boot.editor = false;
+  boot.loader.grub = lib.mkIf pkgs.stdenv.hostPlatform.isx86_64 {
+    enable = true;
+    device = "nodev";
+    efiSupport = true;
+    efiInstallAsRemovable = true;
+    font = null;
+    splashImage = null;
+    extraConfig = "terminal_output console";
+  };
 
   # The 6.12 LTS kernel: NixOS's newer kernels (6.18 and later) leave out
   # the legacy iptables tables (CONFIG_NETFILTER_XTABLES_LEGACY), which

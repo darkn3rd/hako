@@ -28,12 +28,26 @@ export NIX_PATH=nixpkgs=/nix/var/nix/profiles/per-user/root/channels/nixos
 nix-env -f '<nixpkgs>' -iA nixos-install-tools
 export PATH=/nix/var/nix/profiles/per-user/root/profile/bin:$HOME/.nix-profile/bin:$PATH
 
-# GPT: a 512 MB EFI system partition and an ext4 root.
-sfdisk "$disk" <<'PART'
+# GPT: a 512 MB EFI system partition and an ext4 root. On x86_64 the disk
+# is hybrid BIOS/UEFI, since vagrant-libvirt and vagrant-qemu boot x86_64
+# guests with BIOS unless told otherwise: a 1 MiB BIOS boot partition for
+# GRUB's core image goes in the gap before the ESP (partition 3, so the ESP
+# and root stay 1 and 2).
+if [ "$(uname -m)" = x86_64 ]; then
+  sfdisk "$disk" <<'PART'
+label: gpt
+first-lba: 34
+start=2048, size=512MiB, type=uefi, name=ESP
+type=linux, name=nixos
+start=34, size=2014, type=21686148-6449-6E6F-744E-656564454649, name=biosboot
+PART
+else
+  sfdisk "$disk" <<'PART'
 label: gpt
 size=512MiB, type=uefi, name=ESP
 type=linux, name=nixos
 PART
+fi
 udevadm settle
 mkfs.vfat -F 32 -n BOOT "${disk}1"
 mkfs.ext4 -q -L nixos "${disk}2"
@@ -49,6 +63,19 @@ cat /mnt/etc/nixos/hardware-configuration.nix
 
 # Install, copying the channel into the box (nixos-rebuild uses it).
 nixos-install --root /mnt --no-root-passwd
+
+# BIOS boot on x86_64. The box boots UEFI with NixOS's GRUB, installed for
+# EFI only (device "nodev", see configuration.nix), which writes
+# /boot/grub/grub.cfg on every nixos-rebuild. GRUB's BIOS (i386-pc) core
+# image is installed here once, from the same channel, into the BIOS boot
+# partition and the disk's first sector; it reads that same grub.cfg, so it
+# follows every generation without knowing the disk's device name (vda
+# under QEMU, sda under VirtualBox).
+if [ "$(uname -m)" = x86_64 ]; then
+  grub_pc=$(nix-build '<nixpkgs>' -A grub2 --no-out-link)
+  "$grub_pc/bin/grub-install" --target=i386-pc --boot-directory=/mnt/boot "$disk"
+  ls /mnt/boot/grub /mnt/boot/EFI/BOOT
+fi
 
 # What the box was built from, for anyone inspecting a VM (firstboot.sh
 # fills in the NixOS version).

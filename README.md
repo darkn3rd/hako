@@ -874,7 +874,9 @@ make freebsd-publish
 ## NixOS
 
 `nixos/` builds `hako/nixos-26.05`, installed from the `nixos-26.05`
-channel. NixOS publishes no cloud image, so the build has two steps:
+channel. See [`nixos/README.md`](nixos/README.md) for what was tested and
+the challenges met building the box. NixOS publishes no cloud image, so the
+build has two steps:
 
 1. **Install** (`make build-installer`): a helper VM booted from Debian's
    generic cloud image, with a second empty disk, installs NixOS onto that
@@ -891,10 +893,19 @@ The differences from the Ubuntu box:
   VirtualBox boxes.
 - **Configured declaratively:** `/etc/nixos/configuration.nix` (from
   [`nixos/nixos/configuration.nix`](nixos/nixos/configuration.nix)) holds the
-  vagrant user, sshd, systemd-networkd with DHCP on every NIC, and
-  systemd-boot at the removable-media path with no menu wait. Change it in a
+  vagrant user, sshd, systemd-networkd with DHCP on every NIC, and the boot
+  loader at the removable-media path with no menu wait. Change it in a
   VM and run `sudo nixos-rebuild switch`. It imports `vagrant.nix` when
   Vagrant writes one (host name, private networks).
+- **Hybrid BIOS/UEFI on amd64:** vagrant-libvirt and vagrant-qemu boot
+  x86_64 guests with BIOS unless the Vagrantfile sets UEFI firmware, so on
+  amd64 the box uses GRUB instead of systemd-boot. NixOS installs it for
+  EFI only (`device = "nodev"`) and writes `/boot/grub/grub.cfg` on every
+  rebuild; GRUB's BIOS core image, installed once at build time into a
+  1 MiB BIOS boot partition, reads the same file. So both modes follow
+  every generation, and nothing depends on the disk's device name (`vda`
+  under QEMU, `sda` under VirtualBox). arm64 is UEFI only, with
+  systemd-boot.
 - **The channel is in the box** (`nix-channel --list`), so `nixos-rebuild`
   and Vagrant's NixOS guest support work. One system generation ships.
 - **No `/etc/bash_logout` title reset:** NixOS's prints a terminal-title
@@ -915,8 +926,8 @@ The differences from the Ubuntu box:
 Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot 5.5 s,
 `vagrant up` 20 s, box 0.70 GB; VirtualBox boot 4.5 s,
 `vagrant up` 25 s, box 0.67 GB. Boot time is kernel, initrd and
-userspace: systemd-boot also reports the firmware's time, which GRUB-booted
-boxes never count.
+userspace: systemd-boot (arm64) also reports the firmware's time, which
+GRUB-booted boxes never count.
 
 ```bash
 cd nixos && make                        # build, then test (or from the root: make nixos-all)
