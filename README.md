@@ -14,7 +14,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
-| `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
+| `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/nixos-26.05`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
