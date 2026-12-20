@@ -17,6 +17,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published; amd64 not yet built) |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
+| `hako/nixos-26.05`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -25,14 +26,14 @@ an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
 [`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), `archlinux.json`, `gentoo.json`,
-`fedora-45.json`, `alpine-3.24.json` and `freebsd-15.1.json` (created by the corresponding distro's first `make publish` if absent)
+`fedora-45.json`, `alpine-3.24.json`, `freebsd-15.1.json` and `nixos-26.05.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
-[`almalinux/`](almalinux), [`debian/`](debian), [`fedora/`](fedora), [`alpine/`](alpine) and [`freebsd/`](freebsd).
+[`almalinux/`](almalinux), [`debian/`](debian), [`fedora/`](fedora), [`alpine/`](alpine), [`freebsd/`](freebsd) and [`nixos/`](nixos).
 The rest of this README describes the Ubuntu box;
 see [Arch Linux](#arch-linux), [Rocky Linux](#rocky-linux),
-[AlmaLinux](#almalinux), [Debian](#debian), [Fedora](#fedora), [Alpine Linux](#alpine-linux) and [FreeBSD](#freebsd) for how those differ, and
+[AlmaLinux](#almalinux), [Debian](#debian), [Fedora](#fedora), [Alpine Linux](#alpine-linux), [FreeBSD](#freebsd) and [NixOS](#nixos) for how those differ, and
 [gentoo/README.md](gentoo/README.md) for the Gentoo box.
 
 ## Why
@@ -206,7 +207,7 @@ Additions. They still can't run VMs at the same time.
 `scripts/doctor` is read-only. It checks:
 
 - that the distro builds on this host (Ubuntu: macOS only; Arch Linux: amd64
-  only; Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora, Alpine Linux and FreeBSD: macOS or Linux,
+  only; Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora, Alpine Linux, FreeBSD and NixOS: macOS or Linux,
   arm64 or amd64), and that the shell isn't running under Rosetta on Apple Silicon;
 - hardware virtualization (HVF on macOS, a usable `/dev/kvm` on Linux);
 - mise (optional), Packer 1.9+ and the plugins the templates need, QEMU for
@@ -870,6 +871,69 @@ cd freebsd && make                      # build, then test (or from the root: ma
 make freebsd-publish
 ```
 
+## NixOS
+
+`nixos/` builds `hako/nixos-26.05`, installed from the `nixos-26.05`
+channel. See [`nixos/README.md`](nixos/README.md) for what was tested and
+the challenges met building the box. NixOS publishes no cloud image, so the
+build has two steps:
+
+1. **Install** (`make build-installer`): a helper VM booted from Debian's
+   generic cloud image, with a second empty disk, installs NixOS onto that
+   disk with the official tools (Debian's Nix package, the channel,
+   `nixos-install-tools`, `nixos-generate-config`, `nixos-install`), as the
+   NixOS manual describes for installing from another Linux distribution.
+2. **Box** (`make build-libvirt`): Packer boots that disk on its own, checks
+   it and cleans it up; it becomes the libvirt box. The VirtualBox box is
+   made from it, as for the other distros.
+
+The differences from the Ubuntu box:
+
+- **arm64 and amd64**, one box name, each built natively, with libvirt and
+  VirtualBox boxes.
+- **Configured declaratively:** `/etc/nixos/configuration.nix` (from
+  [`nixos/nixos/configuration.nix`](nixos/nixos/configuration.nix)) holds the
+  vagrant user, sshd, systemd-networkd with DHCP on every NIC, and the boot
+  loader at the removable-media path with no menu wait. Change it in a
+  VM and run `sudo nixos-rebuild switch`. It imports `vagrant.nix` when
+  Vagrant writes one (host name, private networks).
+- **Hybrid BIOS/UEFI on amd64:** vagrant-libvirt and vagrant-qemu boot
+  x86_64 guests with BIOS unless the Vagrantfile sets UEFI firmware, so on
+  amd64 the box uses GRUB instead of systemd-boot. NixOS installs it for
+  EFI only (`device = "nodev"`) and writes `/boot/grub/grub.cfg` on every
+  rebuild; GRUB's BIOS core image, installed once at build time into a
+  1 MiB BIOS boot partition, reads the same file. So both modes follow
+  every generation, and nothing depends on the disk's device name (`vda`
+  under QEMU, `sda` under VirtualBox). arm64 is UEFI only, with
+  systemd-boot.
+- **The channel is in the box** (`nix-channel --list`), so `nixos-rebuild`
+  and Vagrant's NixOS guest support work. One system generation ships.
+- **No `/etc/bash_logout` title reset:** NixOS's prints a terminal-title
+  escape when a login shell exits, which breaks Vagrant's parsing of its own
+  commands' output on `vagrant up`.
+- **VirtualBox:** on amd64 the box enables
+  `virtualisation.virtualbox.guest` (in `/etc/nixos/hako-provider.nix`);
+  Linux has no VirtualBox guest modules on arm64, so there the box
+  Vagrantfile uses an rsync shared folder.
+- **Kernel:** the 6.12 LTS kernel (`linuxPackages_6_12`, from NixOS's
+  binary cache). NixOS's default and latest kernels leave out the legacy
+  iptables tables Docker's `check-config.sh` requires.
+- **No cloud-init.** The box needs no seed; configuration belongs in
+  `configuration.nix`.
+- **Containers**: `make test` runs Moby's `check-config.sh` and loads
+  Docker's kernel modules; Docker itself is not installed.
+
+Measured on Apple Silicon (arm64): libvirt (vagrant-qemu) boot 5.5 s,
+`vagrant up` 20 s, box 0.70 GB; VirtualBox boot 4.5 s,
+`vagrant up` 25 s, box 0.67 GB. Boot time is kernel, initrd and
+userspace: systemd-boot (arm64) also reports the firmware's time, which
+GRUB-booted boxes never count.
+
+```bash
+cd nixos && make                        # build, then test (or from the root: make nixos-all)
+make nixos-publish
+```
+
 ## Layout
 
 ```
@@ -883,6 +947,7 @@ debian-13.json         Debian box catalog (created by the first publish)
 fedora-45.json         Fedora box catalog (created by the first publish)
 alpine-3.24.json       Alpine Linux box catalog (created by the first publish)
 freebsd-15.1.json      FreeBSD box catalog (created by the first publish)
+nixos-26.05.json       NixOS box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
 gentoo/                Gentoo box (same layout, libvirt only; own README.md)
@@ -892,6 +957,8 @@ debian/                Debian 13 box (same layout)
 fedora/                Fedora 45 box (same layout)
 alpine/                Alpine Linux 3.24 box (same layout)
 freebsd/               FreeBSD 15.1 box (same layout)
+nixos/                 NixOS 26.05 box (same layout, plus nixos/ with the
+                       box's configuration.nix)
 scripts/               shared by every distro: catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
