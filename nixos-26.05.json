@@ -1,0 +1,42 @@
+{
+  "name": "hako/nixos-26.05",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/nixos-26.05-v2026.12.20/nixos-26.05-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "4906dd3251dd68a73b34ef4d8e13e97925e7b441374bf1ff97576a12b2291571"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/nixos-26.05-v2026.12.20/nixos-26.05-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "77a16da0d0393da11675aa9e09114b55d8c8bca593a999406186886299597e19"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/nixos-26.05-v2026.12.20/nixos-26.05-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "e2002d860d48d35665c90485c26cc782302a74bafb971784ee881111dbe1c3a7"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/nixos-26.05-v2026.12.20/nixos-26.05-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "881cb4ea221598ff46c7b889c2abee2680c966b23d2ec4d8223c4ccee66a31a5"
+        }
+      ]
+    }
+  ]
+}
