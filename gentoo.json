@@ -19,6 +19,22 @@
           "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.20/gentoo-2026.12.20-libvirt-arm64.box",
           "checksum_type": "sha256",
           "checksum": "02e413675b600db2423b6f5ad016d60fbfb4cae609b5152f0b79167e2c2e2a67"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.20/gentoo-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "a4bacd284f9590aac51034621523c2d42ffcdf9cbe6af200e1dbbeb6c02bd21b"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.20/gentoo-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "93d6e8ded9958d8e7628afdddf180010a2d114079656bf152e207d562460eb58"
         }
       ]
     }
