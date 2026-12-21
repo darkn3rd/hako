@@ -16,10 +16,10 @@ cloud-init). Build, test and publish it from this directory; see the
 | macOS, Apple Silicon | arm64 | VirtualBox | UEFI | `make test` and the `virtualbox-uefi` fixture pass |
 | Linux (x86) | amd64 | VirtualBox | UEFI (default), BIOS | `make test` and both VirtualBox fixtures pass |
 
-The libvirt box is published to the [`gentoo.json`](../gentoo.json)
-catalog for each architecture; [Using the box](#using-the-box) shows how to
-point Vagrant at it, or at a box you built yourself. The VirtualBox box
-(see [VirtualBox](#virtualbox)) is new and not published yet.
+The box is published to the [`gentoo.json`](../gentoo.json) catalog, with a
+libvirt and a VirtualBox box (see [VirtualBox](#virtualbox)) for each
+architecture; [Using the box](#using-the-box) shows how to point Vagrant at
+it, or at a box you built yourself.
 
 ## Boot modes: BIOS and UEFI
 
