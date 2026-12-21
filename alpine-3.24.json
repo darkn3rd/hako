@@ -1,0 +1,42 @@
+{
+  "name": "hako/alpine-3.24",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/alpine-3.24-v2026.12.20/alpine-3.24-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "4ccd0ad16fc44f87eb633166ae9f5907216ac6588802577dffe05d0e70bf1494"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/alpine-3.24-v2026.12.20/alpine-3.24-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "0c69f1c6993aa785260369bde36d559bdf61e4f9911a9cf74b3deffbf00348cc"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/alpine-3.24-v2026.12.20/alpine-3.24-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "f3150da5ecc2e81a4dced15b01a79b79985f992aee9867dce00866f8d071a512"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/alpine-3.24-v2026.12.20/alpine-3.24-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "b4500a7b1a4694a51dde6fde8c6ba416e91bbaeb9883d4c5d06b73f391aaa95c"
+        }
+      ]
+    }
+  ]
+}
