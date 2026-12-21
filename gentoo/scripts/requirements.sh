@@ -4,5 +4,7 @@
 DISTRO=gentoo
 BOX=hako/gentoo
 SUPPORTED="macos/arm64 macos/amd64 linux/arm64 linux/amd64"
-VIRTUALBOX=none
+# As in the Makefile: a Mac builds the virtualbox box by default; Linux only
+# when VirtualBox is installed.
+if [ "${DOCTOR_UNAME_S:-$(uname -s)}" = Darwin ]; then VIRTUALBOX=required; else VIRTUALBOX=optional; fi
 EXTRA_TOOLS="curl"

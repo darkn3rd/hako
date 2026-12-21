@@ -2,8 +2,9 @@
 # (or from the repo root: make gentoo-build, make gentoo-test, ...).
 #
 #   make                            # build, then test (from gentoo/)
-#   make build                      # libvirt box into boxes/
-#   make test                       # vagrant up the box from a local catalog
+#   make build                      # boxes into boxes/: libvirt and virtualbox
+#   make build PROVIDERS=libvirt    # just one provider
+#   make test                       # vagrant up each box from a local catalog
 #   make fixtures                   # example Vagrantfiles per provider and boot mode
 #   make fixtures-test              # boot each one that this machine can run
 #   make publish                    # GitHub release + update ../gentoo.json
@@ -13,9 +14,9 @@
 # publish a box built on another day.
 #
 # arm64 and amd64, each built natively (never emulated) from Gentoo's weekly
-# cloud-init disk image for that architecture. libvirt only: the images'
-# kernels have no vboxguest/vboxsf modules and no build tree to compile the
-# Guest Additions against (see README.md, "VirtualBox (planned)").
+# cloud-init disk image for that architecture. The VirtualBox box is made
+# from the finished libvirt image, with the prebuilt dist-kernel and the
+# Guest Additions from Portage (see README.md, "VirtualBox").
 
 OS         := gentoo
 NAME       := $(OS)
@@ -23,7 +24,13 @@ BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
 # Completes "built from ..." in the release notes.
 IMAGE_SOURCE := the weekly Gentoo cloud-init disk image
-PROVIDERS  ?= libvirt
+# Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
+# installed (KVM is the usual hypervisor there).
+ifeq ($(shell uname -s),Darwin)
+PROVIDERS  ?= libvirt virtualbox
+else
+PROVIDERS  ?= libvirt$(if $(shell command -v VBoxManage 2>/dev/null), virtualbox)
+endif
 MAX_BOOT   ?= 15
 # 0 skips installing Docker and running containers in make test.
 DOCKER_TEST ?= 1
@@ -40,8 +47,8 @@ HOST_OS := $(shell uname -s)
 ifneq ($(filter-out arm64 amd64,$(ARCH)),)
 $(error unsupported ARCH $(ARCH); use arm64 or amd64)
 endif
-ifneq ($(filter-out libvirt,$(PROVIDERS)),)
-$(error Gentoo boxes are libvirt only (no VirtualBox guest modules in the image kernel))
+ifneq ($(filter-out libvirt virtualbox,$(PROVIDERS)),)
+$(error unknown PROVIDERS $(filter-out libvirt virtualbox,$(PROVIDERS)); use libvirt and/or virtualbox)
 endif
 
 QEMU_BINARY := $(if $(filter arm64,$(ARCH)),qemu-system-aarch64,qemu-system-x86_64)
@@ -89,6 +96,7 @@ LOCAL_CATALOG := boxes/$(NAME).local.json
 TAG           := $(NAME)-v$(VERSION)
 RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
+LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
@@ -96,7 +104,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var arch=$(ARCH) \
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt test local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox test local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -109,6 +117,8 @@ preflight:
 	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
 	command -v xorriso >/dev/null || command -v mkisofs >/dev/null || \
 	  command -v hdiutil >/dev/null || missing="$$missing xorriso"; \
+	case " $(PROVIDERS) " in *" virtualbox "*) \
+	  command -v VBoxManage >/dev/null || missing="$$missing VBoxManage";; esac; \
 	if [ -n "$$missing" ]; then echo "missing:$$missing" >&2; exit 1; fi
 	@if [ "$(HOST_OS)" != Darwin ]; then \
 	  [ -n "$(EFI_CODE)" ] && [ -f "$(EFI_CODE)" ] && [ -f "$(EFI_VARS)" ] || \
@@ -127,6 +137,17 @@ build-libvirt:
 	echo "cloud image: $$1"; \
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
 	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" .
+
+# Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
+# OVF, then let Packer add the guest support. (The cloud image variables
+# are required by the template but unused by this source.)
+build-virtualbox: $(LIBVIRT_IMAGE)
+	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
+	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) \
+	  -var cloud_image_url=unused -var cloud_image_checksum=none .
+
+$(LIBVIRT_IMAGE):
+	$(MAKE) build-libvirt
 
 # Local catalog with file:// URLs to the boxes in boxes/ (not committed).
 local-catalog:
@@ -160,9 +181,11 @@ fixtures-list:
 # The settings scripts/fixtures reads (it must not recompute them).
 fixtures-env:
 	@printf "%s='%s'\n" \
-	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" HOST_OS "$(HOST_OS)" \
+	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
 	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
-	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)"
+	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
+	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
@@ -195,5 +218,5 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt boxes fixtures
+	rm -rf output-libvirt output-virtualbox output-vbox-import boxes fixtures
 	rm -f packer-*.log build-*.out

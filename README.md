@@ -9,7 +9,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt) |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
@@ -358,8 +358,7 @@ are test fixtures: generated into `<distro>/fixtures/` and not committed.
 Gentoo, Rocky Linux and AlmaLinux have fixtures (`<distro>/scripts/fixtures`).
 On amd64 every provider has both modes, because the disks boot either way:
 Gentoo's box is built hybrid BIOS/UEFI, and the Rocky Linux and AlmaLinux
-disks are hybrid as in their GenericCloud images. arm64 is UEFI only. Gentoo
-has no VirtualBox box, so no VirtualBox fixtures.
+disks are hybrid as in their GenericCloud images. arm64 is UEFI only.
 
 | Fixture           | Provider        | Boot mode | Needs                                  |
 |-------------------|-----------------|-----------|----------------------------------------|
@@ -592,7 +591,7 @@ cd archlinux && make
 
 ## Gentoo
 
-`gentoo/` builds `hako/gentoo` (arm64 and amd64, libvirt) from Gentoo's
+`gentoo/` builds `hako/gentoo` (arm64 and amd64, libvirt and VirtualBox) from Gentoo's
 official weekly cloud-init disk image. **See [gentoo/README.md](gentoo/README.md)**
 for how to use it, how it differs from the Ubuntu box, and how to build it.
 In short:
@@ -600,8 +599,11 @@ In short:
 - The amd64 box is **hybrid BIOS/UEFI**: vagrant-libvirt and vagrant-qemu
   boot x86_64 guests with BIOS by default, and the box also boots with UEFI
   when the provider is configured for it. arm64 boots with UEFI only.
-- It builds on every host platform (macOS and Linux, arm64 and amd64), and
-  needs no VirtualBox; a VirtualBox box is planned.
+- It builds on every host platform (macOS and Linux, arm64 and amd64).
+- The VirtualBox box swaps the image's kernel for the prebuilt
+  `gentoo-kernel-bin`, which has a build tree, and builds the Guest
+  Additions from Portage against it, so `/vagrant` is a vboxsf shared folder
+  on arm64 as well as amd64.
 - Packages are not upgraded at build time (that would compile from source),
   but `emerge` uses Gentoo's binary package host by default.
 
@@ -1018,7 +1020,7 @@ nixos-26.05.json       NixOS box catalog (created by the first publish)
 endeavouros.json       EndeavourOS box catalog (created by the first publish)
 ubuntu/                Ubuntu 26.04 box
 archlinux/             Arch Linux box (same layout as ubuntu/)
-gentoo/                Gentoo box (same layout, libvirt only; own README.md)
+gentoo/                Gentoo box (same layout; own README.md)
 rockylinux/            Rocky Linux 10 box (same layout)
 almalinux/             AlmaLinux 10 box (same layout)
 debian/                Debian 13 box (same layout)

@@ -11,12 +11,15 @@ cloud-init). Build, test and publish it from this directory; see the
 | Linux (x86) | amd64 | vagrant-libvirt | BIOS (default), UEFI | `make test` and both libvirt fixtures pass |
 | Linux (x86) | amd64 | vagrant-qemu | BIOS (default), UEFI | both qemu fixtures pass |
 | macOS, Intel | amd64 | vagrant-qemu | BIOS (default), UEFI | both qemu fixtures passed, before the GRUB text-terminal change (not rerun since) |
-| macOS, Apple Silicon | arm64 | vagrant-qemu | UEFI | `make test` passes; `qemu-uefi` fixture not run yet |
+| macOS, Apple Silicon | arm64 | vagrant-qemu | UEFI | `make test` and the `qemu-uefi` fixture pass |
 | Linux (Arm) | arm64 | vagrant-libvirt | UEFI | not tested |
+| macOS, Apple Silicon | arm64 | VirtualBox | UEFI | `make test` and the `virtualbox-uefi` fixture pass |
+| Linux (x86) | amd64 | VirtualBox | UEFI (default), BIOS | `make test` and both VirtualBox fixtures pass |
 
-The box is published to the [`gentoo.json`](../gentoo.json) catalog, with a
-libvirt box for each architecture; [Using the box](#using-the-box) shows how
-to point Vagrant at it, or at a box you built yourself.
+The libvirt box is published to the [`gentoo.json`](../gentoo.json)
+catalog for each architecture; [Using the box](#using-the-box) shows how to
+point Vagrant at it, or at a box you built yourself. The VirtualBox box
+(see [VirtualBox](#virtualbox)) is new and not published yet.
 
 ## Boot modes: BIOS and UEFI
 
@@ -34,13 +37,15 @@ provider gives it:
 
 **What each provider boots by default:**
 
-| Guest | vagrant-libvirt | vagrant-qemu |
-|---|---|---|
-| amd64 (Intel/AMD host) | BIOS (SeaBIOS): no firmware is set unless you set `loader` | BIOS (SeaBIOS): the plugin has no firmware setting for x86_64 |
-| arm64 (Arm host) | UEFI is the only mode, but you have to set `loader` yourself (see [Linux, arm64](#linux-arm64)) | UEFI: the plugin attaches the edk2 firmware itself |
+| Guest | vagrant-libvirt | vagrant-qemu | VirtualBox |
+|---|---|---|---|
+| amd64 (Intel/AMD host) | BIOS (SeaBIOS): no firmware is set unless you set `loader` | BIOS (SeaBIOS): the plugin has no firmware setting for x86_64 | UEFI: the box ships set to UEFI |
+| arm64 (Arm host) | UEFI is the only mode, but you have to set `loader` yourself (see [Linux, arm64](#linux-arm64)) | UEFI: the plugin attaches the edk2 firmware itself | UEFI, the only mode |
 
-So on amd64 the box needs no settings at all and boots with BIOS; to boot
-with UEFI, configure the provider as shown below. arm64 has no BIOS; every
+So on amd64 the libvirt box needs no settings at all and boots with BIOS; to
+boot with UEFI, configure the provider as shown below. The VirtualBox box
+boots with UEFI, and with BIOS after `--firmware bios` (see
+[VirtualBox, any host](#virtualbox-any-host)). arm64 has no BIOS; every
 arm64 VM boots with UEFI.
 
 To see which mode a VM booted in:
@@ -221,6 +226,33 @@ config.vm.provider :libvirt do |libvirt|
 end
 ```
 
+### VirtualBox, any host
+
+The box ships set to UEFI, and `/vagrant` is a vboxsf shared folder by
+default (the Guest Additions are in the box):
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "hako/gentoo"
+  config.vm.provider "virtualbox" do |vb|
+    vb.memory = 2048
+    vb.cpus   = 2
+  end
+end
+```
+
+```bash
+vagrant up --provider virtualbox
+```
+
+On amd64 the disk also boots with BIOS:
+
+```ruby
+config.vm.provider "virtualbox" do |vb|
+  vb.customize ["modifyvm", :id, "--firmware", "bios"]
+end
+```
+
 ## What is different in this box
 
 Compared with the Ubuntu box:
@@ -271,113 +303,67 @@ Compared with the Ubuntu box:
 
 Measured: Apple Silicon (arm64, vagrant-qemu) boot ~8 s, `vagrant up` ~20 s;
 x86 Linux (amd64, vagrant-libvirt, BIOS) boot ~8 s, `vagrant up` ~31 s. The
-box is about 0.8 GB.
+box is about 0.8 GB. The VirtualBox box: Apple Silicon (arm64) boot ~5 s,
+`vagrant up` ~31 s; x86 Linux (amd64, UEFI) boot ~8 s, `vagrant up` ~49 s. It
+is about 1.1 GB.
 
-## VirtualBox (planned)
+## VirtualBox
 
-There is no VirtualBox box yet, and `make` refuses `PROVIDERS=virtualbox`.
-That is a choice of this project, not a limit of Gentoo or VirtualBox. This
-section records what blocks it, how the Guest Additions get onto Gentoo, how
-another project (robox) builds its VirtualBox box, and the options we are
-weighing. Nothing under "Options" has been tried yet.
+`make build` also makes a VirtualBox box: always on a Mac, and on Linux when
+VirtualBox is installed, as for the other boxes. It starts from the finished
+libvirt image. `scripts/make-vbox-ovf.sh` wraps the disk in an OVF (UEFI
+firmware, a virtio NIC, and a VirtIO SCSI disk on arm64 or SATA on amd64),
+and Packer's `virtualbox-ovf` builder boots it and runs
+`scripts/guest-additions.sh`, which does three things:
 
-### What blocks it
+1. **Swaps the kernel for `sys-kernel/gentoo-kernel-bin`.** The image's
+   kernel is `sys-kernel/gentoo-kernel`, built from source by Gentoo's
+   release engineering, and its build tree is gone:
+   `/lib/modules/<version>/build` points at a temporary directory that no
+   longer exists, so no module can be compiled against it.
+   `gentoo-kernel-bin` is the same distribution kernel, prebuilt, and it
+   installs a prepared tree in `/usr/src/linux-<version>-gentoo-dist-bin`.
+   The image's kernel is then removed, so the box carries one kernel.
+2. **Builds the Guest Additions from Portage.** Neither kernel has
+   VirtualBox's in-kernel drivers (`CONFIG_VBOXGUEST` is not set in either),
+   so the modules come from `app-emulation/virtualbox-guest-modules`, built
+   out of tree against that tree, and VBoxService, `mount.vboxsf` and
+   `VBoxControl` from `app-emulation/virtualbox-guest-additions`. Both
+   compile from VirtualBox's source, in a few minutes; their build tools
+   come prebuilt from the binhost.
+3. **Keeps updates working inside a VM.** The guest packages, and on arm64
+   two of their build tools (`dev-build/kbuild` and `sys-devel/bin86`), are
+   only in Gentoo's testing branch, so
+   `/etc/portage/package.accept_keywords/hako-virtualbox` accepts them. The
+   modules package has `USE=dist-kernel`
+   (`/etc/portage/package.use/hako-virtualbox`), so Portage rebuilds the
+   modules after every `gentoo-kernel-bin` update.
 
-Checked in the box (kernel `6.18.64-p1`):
+Shared folders use vboxsf on arm64 and amd64 alike. (Alpine and NixOS fall
+back to rsync on arm64, because their kernels have no VirtualBox modules
+there; here the modules are built for either architecture.)
 
-- `CONFIG_VBOXGUEST` is not set and no `vbox*` module is on disk, so
-  `vboxguest` and `vboxsf` cannot load: no shared folders, clipboard, or
-  guest services (unlike Arch Linux, whose kernel has them).
-- There is no kernel build tree. `/lib/modules/6.18.64-p1/build` points at
-  `/usr/src/linux-6.18.64-p1`, which does not exist (a dangling symlink).
-  `gcc` and `make` are installed, but there is nothing to compile modules
-  against.
+The cleanup zero-fills the free space instead of trimming it, as for every
+VirtualBox box (VirtualBox ignores TRIM on VMDK disks).
 
-What is *not* blocked: booting. The disk would very likely start in
-VirtualBox without the Guest Additions, and SSH and port forwarding use plain
-NAT. Without them only the guest integration is missing. That is a guess; it
-has not been tried.
+### Challenges
 
-### Getting the Guest Additions onto Gentoo
-
-Gentoo packages them, so there is no need to run the installer from the
-Guest Additions ISO. Two packages in the main tree, which `emerge` builds
-from VirtualBox's source tarball:
-
-| Package | What it is |
-|---|---|
-| `app-emulation/virtualbox-guest-additions` | the user-space tools and services, the `vboxguest` and `vboxsf` groups; depends on the modules package at the same version |
-| `app-emulation/virtualbox-guest-modules` | the `vboxguest` and `vboxsf` kernel modules, built out of tree (`linux-mod-r1`) against the installed kernel |
-
-```bash
-sudo emerge-webrsync                     # the box ships no ebuild repository
-sudo ACCEPT_KEYWORDS="~amd64" emerge app-emulation/virtualbox-guest-additions
-```
-
-Things to know:
-
-- Both packages are keyworded `~amd64 ~arm64 ~x86` (testing), so they must be
-  unmasked: `ACCEPT_KEYWORDS`, or `package.accept_keywords`.
-- The modules are built for one kernel, so they have to be rebuilt on every
-  kernel update, and they need that kernel's build tree. This box's kernel is
-  the source-built `sys-kernel/gentoo-kernel` and its tree is gone, so
-  restoring it comes first. This has not been tried.
-- The build needs `kbuild`, `yasm`, `iasl` and `bin86` at build time.
-- `emerge -pv` in the unmodified box lists upgrades of packages such as
-  OpenSSL and systemd among the dependencies. The box does not upgrade
-  packages at build time (see above), so installing there would pull some in.
-
-### How robox does it
-
-[robox](https://github.com/lavabit/robox) publishes `generic/gentoo` with a
-VirtualBox box, and builds it differently from hako:
-
-- **From scratch.** Packer boots Gentoo's minimal install ISO
-  (`virtualbox-iso`), and a script partitions the disk, unpacks a stage3
-  tarball and chroots in. It installs `sys-kernel/gentoo-kernel-bin` and GRUB,
-  then runs `emerge --update --deep --newuse @system @world`. It uses 8 CPUs,
-  8 GB of RAM and 720-minute provisioner timeouts.
-- **Guest Additions from Portage.** `scripts/gentoo/virtualbox.sh` runs
-  `emerge app-emulation/virtualbox-guest-additions` and enables its service,
-  after checking that the machine is VirtualBox. The same script list runs for
-  every provider; each one exits early on the wrong hypervisor.
-- **Stale.** The published `generic/gentoo` box (4.3.12) was last released
-  about 2.8 years ago, though the build scripts in the repository are newer.
-
-| | robox | hako |
-|---|---|---|
-| Source | stage3 install, compiled `@world` | Gentoo's weekly cloud-init image |
-| Kernel | `gentoo-kernel-bin` | the image's own kernel (`CONFIG_VBOXGUEST` not set) |
-| Guest Additions | `emerge virtualbox-guest-additions` | not possible as is: no module and no build tree |
-| Build time | hours | minutes |
-
-Not checked: whether `gentoo-kernel-bin` enables the VirtualBox guest options
-(robox relying on it suggests it works), and whether the guest packages build
-here once the build tree is restored.
-
-### Options
-
-Our approach is to build from Gentoo's cloud image, so that a box takes
-minutes and tracks Gentoo's weekly snapshot. Each option below keeps that and
-differs in what the VirtualBox variant does about the kernel. All would
-convert the finished disk to an OVF, as the Arch Linux box does (the disk
-already boots with BIOS or UEFI).
-
-1. **Swap in `gentoo-kernel-bin`** for the VirtualBox variant, then install
-   the Guest Additions as above. Cheapest way to get working shared folders.
-   Untested.
-2. **Rebuild the kernel with the guest options.** A config fragment enabling
-   the in-kernel `vboxguest`/`vboxsf` drivers, then rebuild the dist-kernel.
-   The result is a kernel that stays close to the image's, at the cost of a
-   compile in every build. Untested.
-3. **Ship without the Guest Additions** and document that shared folders do
-   not work. SSH and port forwarding still do. Cheapest, but the VirtualBox
-   box would behave differently from the other providers' boxes.
-4. **Build from scratch like robox.** The slowest, and it gives up what makes
-   this box quick and reproducible.
-
-Next step: try option 1 in a throwaway VM and see whether a `virtualbox-bios`
-fixture is worth adding (see [Testing](#testing)).
+- **No build tree for the image's kernel.** The Guest Additions' modules
+  must be compiled against the running kernel, and the image ships none to
+  compile against. Restoring the tree would mean rebuilding
+  `gentoo-kernel` from source, which takes much longer than the box build.
+  `gentoo-kernel-bin` exists for this case: the same kernel, prebuilt, with
+  a tree for out-of-tree modules.
+- **VBoxService never started on arm64.** Its unit has
+  `ConditionVirtualization=oracle`. systemd detects VirtualBox from DMI
+  (SMBIOS) data, and VirtualBox's Arm VMs have none, so
+  `systemd-detect-virt` says `none` and the unit is skipped. A skipped unit
+  is not a failed one, so `systemctl is-system-running` still said
+  `running`. Shared folders worked anyway, since udev loads the modules. A
+  drop-in, `/etc/systemd/system/virtualbox-guest-additions.service.d/hako.conf`,
+  clears that condition and adds an `ExecCondition` that looks for
+  VirtualBox's PCI vendor (`0x80ee`, the guest device `vboxguest` binds to)
+  instead. `make test` checks that the service is active.
 
 ## Building
 
@@ -385,7 +371,8 @@ Host requirements that differ from the other boxes (`scripts/requirements.sh`):
 
 - **Every host platform:** macOS (Apple Silicon or Intel) and Linux (arm64 or
   amd64). Ubuntu builds on macOS only, Arch Linux on amd64 only.
-- **No VirtualBox**, on any host (`VIRTUALBOX=none`).
+- **VirtualBox 7.1 or later** on a Mac, where the default `PROVIDERS`
+  builds the VirtualBox box; optional on Linux, as for the other boxes.
 - **`curl`**, which `scripts/cloud-image.sh` uses to find the latest image.
 - **Linux, arm64:** AAVMF/edk2-aarch64 firmware instead of OVMF.
 - **The fixtures** additionally use the `vagrant-qemu` plugin on Linux, if
@@ -421,7 +408,11 @@ joined it, log in again or run `newgrp libvirt` (or
   [Testing](../README.md#testing)): boot time, SSH, one network file, a
   second boot, Docker. It boots with each provider's default mode, so BIOS
   on amd64.
+- `make test` on the VirtualBox box also checks that VBoxService is active
+  and that `/vagrant` is a vboxsf mount.
 - `make fixtures-test` boots the example Vagrantfiles above, in each boot
   mode, and checks that the guest booted in the mode its name claims (see
   [Testing example Vagrantfiles](../README.md#testing-example-vagrantfiles)).
-  Gentoo is the first box with fixtures.
+  Gentoo was the first box with fixtures. The VirtualBox fixtures
+  (`virtualbox-uefi`, and `virtualbox-bios` on amd64) also check the
+  default `/vagrant` shared folder.

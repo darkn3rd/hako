@@ -32,7 +32,17 @@ rm -rf /tmp/* /var/tmp/*
 rm -f /root/.bash_history /home/vagrant/.bash_history
 rm -rf /var/lib/systemd/network/* 2>/dev/null || true
 
-# Hand free blocks back to the hypervisor so the image compacts well
-# (QEMU runs the disk with discard=unmap).
+# Hand free blocks back to the hypervisor so the image compacts well.
+# QEMU (discard=unmap) honours TRIM. VirtualBox ignores TRIM on VMDK disks,
+# so there the free space of the root (XFS) and the ESP (/boot) is
+# zero-filled.
+if [ "${HAKO_PROVIDER:-}" = virtualbox ]; then
+  for fs in / /boot; do
+    mountpoint -q "$fs" || [ "$fs" = / ] || continue
+    dd if=/dev/zero of="$fs/ZERO" bs=4M 2>/dev/null || true
+    sync
+    rm -f "$fs/ZERO"
+  done
+fi
 fstrim -av || true
 sync

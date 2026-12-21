@@ -109,3 +109,10 @@ locals {
   }
   cfg = local.arch_cfg[var.arch]
 }
+
+# OVF made from the libvirt image by scripts/make-vbox-ovf.sh (relative to
+# gentoo/), the input of the VirtualBox build.
+variable "vbox_ovf" {
+  type    = string
+  default = "output-vbox-import/hako.ovf"
+}
