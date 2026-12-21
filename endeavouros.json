@@ -1,0 +1,42 @@
+{
+  "name": "hako/endeavouros",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/endeavouros-v2026.12.20/endeavouros-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "d22ef1c382e8b90fb6042ca1dac0ef652efae8ee25027aba515bc00842fdb94f"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/endeavouros-v2026.12.20/endeavouros-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "b4d7af971100f2ec5576c28b6dbb32db5ed97c95581abd141d7ea57ae5740726"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/endeavouros-v2026.12.20/endeavouros-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "d6aeaf879df0faf9637e04c6d790aa9a4073b45cdc2da60711ca932791e12ded"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/endeavouros-v2026.12.20/endeavouros-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "b1348c02c518f9b5562df365533af98c34c908ae2cb2d02492e247b63089029d"
+        }
+      ]
+    }
+  ]
+}
