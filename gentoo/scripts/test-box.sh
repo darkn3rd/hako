@@ -2,12 +2,13 @@
 # Boot a hako box with Vagrant from a catalog and check it:
 #   - boot (systemd-analyze) must finish within MAX_BOOT seconds
 #   - SSH works, sudo is passwordless, exactly one networkd file, no failed
-#     units, and the VM comes back after a reboot
+#     units, the vboxsf shared folder (VirtualBox), and the VM comes back
+#     after a reboot
 #   - the kernel passes Moby's check-config.sh, Docker's modules load, and
 #     (unless DOCKER_TEST=0) Docker runs containers with networking
 # then destroy the VM.
 #
-#   scripts/test-box.sh PROVIDER(libvirt) CATALOG_URL VERSION
+#   scripts/test-box.sh PROVIDER(libvirt|virtualbox) CATALOG_URL VERSION
 set -euo pipefail
 
 box=hako/gentoo
@@ -24,6 +25,7 @@ max_boot=${MAX_BOOT:-15}
 case $provider in
   # vagrant-qemu on macOS, vagrant-libvirt on Linux (set by the Makefile).
   libvirt)    vagrant_provider=${LIBVIRT_VAGRANT:-qemu} ;;
+  virtualbox) vagrant_provider=virtualbox ;;
   *) echo "unknown provider $provider" >&2; exit 2 ;;
 esac
 
@@ -53,7 +55,12 @@ Vagrant.configure("2") do |config|
   config.vm.box         = "$box"
   config.vm.box_url     = "$catalog_url"
   config.vm.box_version = "$version"
-  config.vm.synced_folder ".", "/vagrant", disabled: true
+  if "$provider" == "virtualbox"
+    # Checks the shared folder: vboxsf, from the box's Guest Additions.
+    config.vm.synced_folder ".", "/vagrant", type: "virtualbox"
+  else
+    config.vm.synced_folder ".", "/vagrant", disabled: true
+  end
   config.vm.provider "qemu" do |qe|
     qe.ssh_auto_correct = true
   end
@@ -102,6 +109,13 @@ vagrant ssh -c 'set -e
   echo "system state: $state"
   if [ "$state" != running ]; then systemctl --failed --no-pager; exit 1; fi
   systemd-analyze blame | head -5'
+
+if [[ $provider == virtualbox ]]; then
+  vagrant ssh -c 'set -e
+    systemctl is-active virtualbox-guest-additions.service
+    mount -t vboxsf
+    test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
+fi
 
 # A second boot must work too (no first-boot-only luck).
 vagrant reload
