@@ -1,0 +1,42 @@
+{
+  "name": "hako/fedora-45",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/fedora-45-v2026.12.20/fedora-45-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "2612663075ff3706d9414c752c95541ef7fb8d89fd3cfa0900b7b14d8c2f268f"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/fedora-45-v2026.12.20/fedora-45-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "70eb4f4a22d9d218f988f9d963e2f32c703f2bc8a0232d7dd69b9e463806506b"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/fedora-45-v2026.12.20/fedora-45-2026.12.20-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "f5153d4908446a865a340a008cc235933054e04a6424a89f451949d532e63cf6"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/fedora-45-v2026.12.20/fedora-45-2026.12.20-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "fd27348fe25c7299618d8e9d4e4eee4cf0063adbb7c570d539a38b014d67b0a7"
+        }
+      ]
+    }
+  ]
+}
