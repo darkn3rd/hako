@@ -11,11 +11,11 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt) (new, not yet published) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
-| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
-| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (amd64 not yet published) |
+| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
+| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
-| `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
+| `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
+| `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/nixos-26.05`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
@@ -26,8 +26,8 @@ emulated), so arm64 boxes come from an Apple Silicon Mac and amd64 boxes from
 an Intel one.
 
 Catalogs: [`ubuntu-26.04.json`](ubuntu-26.04.json), [`almalinux-10.json`](almalinux-10.json),
-[`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), [`freebsd-15.1.json`](freebsd-15.1.json), [`nixos-26.05.json`](nixos-26.05.json), [`endeavouros.json`](endeavouros.json), `archlinux.json`, `gentoo.json`,
-`fedora-45.json` and `alpine-3.24.json` (created by the corresponding distro's first `make publish` if absent)
+[`rockylinux-10.json`](rockylinux-10.json), [`debian-13.json`](debian-13.json), [`freebsd-15.1.json`](freebsd-15.1.json), [`nixos-26.05.json`](nixos-26.05.json), [`endeavouros.json`](endeavouros.json), [`fedora-45.json`](fedora-45.json),
+[`alpine-3.24.json`](alpine-3.24.json), `archlinux.json` and `gentoo.json` (created by the corresponding distro's first `make publish` if absent)
 
 Each distribution builds from its own directory, [`ubuntu/`](ubuntu),
 [`archlinux/`](archlinux), [`gentoo/`](gentoo), [`rockylinux/`](rockylinux),
