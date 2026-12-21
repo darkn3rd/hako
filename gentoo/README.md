@@ -14,9 +14,9 @@ cloud-init). Build, test and publish it from this directory; see the
 | macOS, Apple Silicon | arm64 | vagrant-qemu | UEFI | `make test` passes; `qemu-uefi` fixture not run yet |
 | Linux (Arm) | arm64 | vagrant-libvirt | UEFI | not tested |
 
-The box is not published yet: `gentoo.json` is written by the first
-`make publish`. Until then, use the local catalog that `make test` writes
-(`boxes/gentoo.local.json`, see [Using the box](#using-the-box)).
+The box is published to the [`gentoo.json`](../gentoo.json) catalog, with a
+libvirt box for each architecture; [Using the box](#using-the-box) shows how
+to point Vagrant at it, or at a box you built yourself.
 
 ## Boot modes: BIOS and UEFI
 
@@ -51,14 +51,15 @@ vagrant ssh -c 'test -d /sys/firmware/efi && echo uefi || echo bios'
 
 ## Using the box
 
-Once the box is published:
+From the published catalog:
 
 ```ruby
 config.vm.box     = "hako/gentoo"
 config.vm.box_url = "https://darkn3rd.github.io/hako/gentoo.json"
 ```
 
-Until then, build it (`make`) and point at the local catalog instead:
+Or build it yourself (`make`) and point at the local catalog that `make test`
+writes instead:
 
 ```ruby
 config.vm.box     = "hako/gentoo"

@@ -1,0 +1,26 @@
+{
+  "name": "hako/gentoo",
+  "versions": [
+    {
+      "version": "2026.12.20",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.20/gentoo-2026.12.20-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "ca859e26f7909e6df121cd90753ffe55ee0cacee4b0f1fcf89d6a9e0738f593a"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.20/gentoo-2026.12.20-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "02e413675b600db2423b6f5ad016d60fbfb4cae609b5152f0b79167e2c2e2a67"
+        }
+      ]
+    }
+  ]
+}
