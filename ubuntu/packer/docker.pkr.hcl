@@ -2,7 +2,8 @@
 # output) with Docker added. It boots that image as is, without a cloud-init
 # seed: the base box already has the vagrant user and Vagrant's insecure
 # keys, DHCP on every NIC, and per-VM SSH host keys. make build VARIANT=docker
-# runs it and packages the result as a vz box.
+# runs it and packages the result as a vz box. hyperv.pkr.hcl uses the two
+# variables below as well.
 variable "base_image" {
   type        = string
   description = "The finished base qcow2 (make build-libvirt's output)."

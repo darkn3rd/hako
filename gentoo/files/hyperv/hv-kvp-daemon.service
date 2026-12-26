@@ -1,0 +1,9 @@
+# Installed by hako; started by 60-hako-hyperv.rules.
+[Unit]
+Description=Hyper-V key-value pair (KVP) daemon
+ConditionVirtualization=microsoft
+BindsTo=sys-devices-virtual-misc-vmbus\x21hv_kvp.device
+After=sys-devices-virtual-misc-vmbus\x21hv_kvp.device
+
+[Service]
+ExecStart=/usr/sbin/hv_kvp_daemon -n

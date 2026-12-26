@@ -13,12 +13,14 @@
 # then destroy the VM.
 #
 #   [BOX=hako/ubuntu-26.04-docker VARIANT=docker] \
-#   scripts/test-box.sh PROVIDER(libvirt|virtualbox|vz) CATALOG_URL VERSION
+#   scripts/test-box.sh PROVIDER(libvirt|virtualbox|vz|hyperv) CATALOG_URL VERSION
 set -euo pipefail
 
 provider=$1 catalog_url=$2 version=$3
 # Vendored from moby/moby (see third_party/moby/README.md).
 check_config=$(cd "$(dirname "$0")/../../third_party/moby" && pwd)/check-config.sh
+. "$(dirname "$0")/../../scripts/hyperv-test-lib.sh"
+check_config=$(host_path "$check_config")
 # Runs as root in the guest, only for the Docker test.
 docker_install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io
 systemctl enable --now docker'
@@ -34,10 +36,12 @@ case $provider in
   vz)         vagrant_provider=vz ;;
   libvirt)    vagrant_provider=qemu ;;
   virtualbox) vagrant_provider=virtualbox ;;
+  hyperv)     vagrant_provider=hyperv ;;  # on Windows only
   *) echo "unknown provider $provider" >&2; exit 2 ;;
 esac
 
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/hako-test.XXXXXX")
+workdir=$(host_path "$workdir")
 trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$workdir"' EXIT
 
 # Run every Vagrant command from the scratch dir: Vagrant loads the first
@@ -50,7 +54,7 @@ cd "$workdir"
 # libvirt copy would stand in for the vz box under test.
 # (No --architecture: Vagrant 2.4.9 then claims the architecture is not
 # installed, on arm64 and on amd64 alike.)
-for p in libvirt virtualbox vz; do
+for p in libvirt virtualbox vz hyperv; do
   if vagrant box list | grep -q "^$box *($p, $version"; then
     vagrant box remove "$box" --box-version "$version" --provider "$p" --force
   fi
@@ -73,6 +77,7 @@ Vagrant.configure("2") do |config|
   config.vm.provider "qemu" do |qe|
     qe.ssh_auto_correct = true
   end
+$([[ $provider != hyperv ]] || hyperv_vagrant_config)
 end
 VF
 
@@ -91,7 +96,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 echo "$out"
-total=$(printf '%s\n' "$out" | sed -n 's/.*= \(.*\)$/\1/p' | head -1)
+total=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/.*= \(.*\)$/\1/p' | head -1)
 # LC_ALL=C: gawk 5.4.0 with no locale set never matches /s$/, which made this
 # parse silently return 0.0.
 seconds=$(printf '%s\n' "$total" | LC_ALL=C awk '{
@@ -123,6 +128,11 @@ if [[ $provider == virtualbox ]]; then
 fi
 if [[ $provider == vz ]]; then
   vagrant ssh -c 'set -e; mount -t virtiofs; test -f /vagrant/Vagrantfile && echo "virtiofs shared folder: ok"'
+fi
+
+if [[ $provider == hyperv ]]; then
+  # shellcheck disable=SC2154  # set in hyperv-test-lib.sh
+  vagrant ssh -c "$hyperv_guest_check"
 fi
 
 # A second boot must work too (no first-boot-only luck).

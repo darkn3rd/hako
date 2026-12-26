@@ -10,7 +10,8 @@
 #   scripts/fixtures test [NAME...]    # gen, vagrant up, check, reload, check, destroy
 #
 # NAME is PROVIDER-MODE: qemu-bios, qemu-uefi, libvirt-bios, libvirt-uefi,
-# virtualbox-bios, virtualbox-uefi. The amd64 disk is a hybrid BIOS/UEFI
+# virtualbox-bios, virtualbox-uefi, hyperv-uefi (amd64, on Windows).
+# The amd64 disk is a hybrid BIOS/UEFI
 # disk (base.sh adds BIOS boot to Gentoo's UEFI image), so every provider
 # has both modes there; arm64 has UEFI only. The VirtualBox box ships set to
 # UEFI (scripts/make-vbox-ovf.sh), so virtualbox-bios switches it to BIOS.
@@ -31,6 +32,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 fixtures=$root/fixtures
 . "$here/vagrant-lib.sh"
+. "$here/../../scripts/hyperv-test-lib.sh"
 
 die() { echo "fixtures: $*" >&2; exit 2; }
 
@@ -47,7 +49,7 @@ catalog=$root/$LOCAL_CATALOG
 # Homebrew's QEMU keeps them in QEMU_SHARE.
 case $ARCH in
   amd64) fw_code=edk2-x86_64-code.fd  fw_vars=edk2-i386-vars.fd
-         names="qemu-bios qemu-uefi libvirt-bios libvirt-uefi virtualbox-bios virtualbox-uefi" ;;
+         names="qemu-bios qemu-uefi libvirt-bios libvirt-uefi virtualbox-bios virtualbox-uefi hyperv-uefi" ;;
   arm64) fw_code=edk2-aarch64-code.fd fw_vars=edk2-arm-vars.fd
          names="qemu-uefi virtualbox-uefi" ;;  # arm64 VMs are always UEFI
 esac
@@ -61,13 +63,14 @@ has_plugin() { grep -q "^$1 " <<<"$plugins"; }
 # box_provider VAGRANT_PROVIDER: the box's provider name. The qemu fixtures
 # boot the libvirt box (vagrant-qemu takes a libvirt-format box).
 box_provider() {
-  case $1 in virtualbox) echo virtualbox ;; *) echo libvirt ;; esac
+  case $1 in virtualbox|hyperv) echo "$1" ;; *) echo libvirt ;; esac
 }
 
 # box_file_for VAGRANT_PROVIDER: the box file the fixture boots, under $root.
 box_file_for() {
   case $(box_provider "$1") in
     virtualbox) echo "$VIRTUALBOX_BOX" ;;
+    hyperv)     echo "$HYPERV_BOX" ;;
     *)          echo "$LIBVIRT_BOX" ;;
   esac
 }
@@ -97,6 +100,8 @@ skip_reason() {
       libvirt_reachable || { echo "cannot connect to libvirt ($libvirt_uri)"; return 0; } ;;
     virtualbox)
       command -v VBoxManage >/dev/null || { echo "VirtualBox is not installed"; return 0; } ;;
+    hyperv)
+      on_windows || { echo "Hyper-V needs a Windows host"; return 0; } ;;
   esac
   [[ -n $VERSION ]] || { echo "no $ARCH box in boxes/ (make build)"; return 0; }
   local box_file
@@ -105,7 +110,7 @@ skip_reason() {
     { echo "no $box_file (make build PROVIDERS=$(box_provider "$provider"))"; return 0; }
   # vagrant-qemu attaches arm64 firmware itself, and VirtualBox has its own;
   # amd64 qemu and libvirt need the files here.
-  if [[ $mode == uefi && $ARCH == amd64 && $provider != virtualbox ]]; then
+  if [[ $mode == uefi && $ARCH == amd64 && $provider != virtualbox && $provider != hyperv ]]; then
     [[ -f $efi_code ]] || { echo "no UEFI firmware at $efi_code (EFI_CODE=)"; return 0; }
     [[ $provider != qemu || -f $efi_vars ]] || { echo "no UEFI variables at $efi_vars (EFI_VARS=)"; return 0; }
   fi
@@ -127,7 +132,7 @@ require "fileutils"
 
 Vagrant.configure("2") do |config|
   config.vm.box         = "$box"
-  config.vm.box_url     = "file://$catalog"
+  config.vm.box_url     = "$(file_url "$catalog")"
   config.vm.box_version = "$VERSION"
 HEAD
     if [[ $provider == virtualbox ]]; then
@@ -213,6 +218,10 @@ EOF
     vb.cpus   = 2
   end
 EOF
+        ;;
+      hyperv-uefi)
+        echo "  # The box is a Generation 2 VM, which is always UEFI."
+        hyperv_vagrant_config
         ;;
     esac
     echo "end"

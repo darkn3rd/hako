@@ -29,10 +29,12 @@ build {
 
   # Boot the upgraded kernel so the old one can be purged. The reboot is
   # scheduled a few seconds out and Packer pauses past it, so it reconnects
-  # to the new boot instead of hanging on a half-stopped sshd.
+  # to the new boot instead of hanging on a half-stopped sshd. AccuracySec is
+  # set because a systemd timer may otherwise fire up to a minute late, after
+  # the pause, and cut off the next script.
   provisioner "shell" {
     only              = ["qemu.libvirt"]
-    inline            = ["sudo systemd-run --on-active=3 systemctl reboot"]
+    inline            = ["sudo systemd-run --on-active=3 --timer-property=AccuracySec=1s systemctl reboot"]
     expect_disconnect = true
     pause_after       = "45s"
   }

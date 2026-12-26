@@ -4,6 +4,7 @@
 #   make                            # build, then test (from almalinux/)
 #   make build                      # boxes into boxes/: libvirt and virtualbox
 #   make build PROVIDERS=libvirt    # just one provider
+#   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
 #   make test                       # vagrant up each box from a local catalog
 #   make fixtures                   # example Vagrantfiles per provider and boot mode
 #   make fixtures-test              # boot each one that this machine can run
@@ -42,7 +43,7 @@ endif
 # VERSION: building makes a new box, dated today; everything else (test,
 # fixtures, catalog, publish) acts on the newest box already in boxes/ for
 # this ARCH and PROVIDERS. Left empty when there is none (see need-box).
-BUILD_GOALS := all build build-libvirt build-virtualbox
+BUILD_GOALS := all build build-libvirt build-virtualbox build-hyperv
 ifndef VERSION
 ifneq ($(filter $(BUILD_GOALS),$(or $(MAKECMDGOALS),all)),)
 VERSION := $(shell date +%Y.%m.%d)
@@ -52,12 +53,19 @@ VERSION := $(lastword $(sort $(foreach p,$(PROVIDERS), \
 endif
 endif
 HOST_OS := $(shell uname -s)
+# Vagrant on Windows (make test PROVIDERS=hyperv) needs file:///C:/... URLs.
+FILE_URL := $(if $(findstring _NT,$(HOST_OS)),file:///$(shell cygpath -m "$(CURDIR)"),file://$(CURDIR))
 
 ifneq ($(filter-out arm64 amd64,$(ARCH)),)
 $(error unsupported ARCH $(ARCH); use arm64 or amd64)
 endif
-ifneq ($(filter-out libvirt virtualbox,$(PROVIDERS)),)
-$(error unknown PROVIDERS $(filter-out libvirt virtualbox,$(PROVIDERS)); use libvirt and/or virtualbox)
+ifneq ($(filter-out libvirt virtualbox hyperv,$(PROVIDERS)),)
+$(error unknown PROVIDERS $(filter-out libvirt virtualbox hyperv,$(PROVIDERS)); use libvirt, virtualbox and/or hyperv)
+endif
+ifneq ($(filter hyperv,$(PROVIDERS)),)
+ifneq ($(ARCH),amd64)
+$(error the hyperv box is amd64 only, and boxes are never emulated: build it on an amd64 host)
+endif
 endif
 
 # Under Rosetta, an Apple Silicon Mac reports itself as x86_64, so the build
@@ -116,6 +124,7 @@ TAG           := $(NAME)-v$(VERSION)
 RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
 LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
+HYPERV_IMAGE  := output-hyperv/hako-$(NAME)-$(ARCH)-hyperv.qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
@@ -123,7 +132,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_version=$(OS_VERSION) -var ar
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt build-virtualbox test need-box local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox build-hyperv test need-box local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -165,6 +174,16 @@ build-virtualbox: $(LIBVIRT_IMAGE)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) \
 	  -var cloud_image_url=unused -var cloud_image_checksum=none .
 
+# Hyper-V (amd64): boot a copy of the finished libvirt image under QEMU, add
+# the guest daemons and boot drivers, and package it with a VHDX. Built on
+# the same hosts as the libvirt box; make test PROVIDERS=hyperv needs Windows.
+build-hyperv: $(LIBVIRT_IMAGE)
+	cd packer && packer build -force -only=hako-hyperv.qemu.hyperv $(PACKER_VARS) \
+	  -var cloud_image_url=unused -var cloud_image_checksum=none \
+	  -var base_image=$(LIBVIRT_IMAGE) \
+	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
+	../scripts/make-hyperv-box.sh $(HYPERV_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
+
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt
 
@@ -176,12 +195,12 @@ need-box:
 local-catalog: need-box
 	rm -f $(LOCAL_CATALOG)
 	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
-	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
+	  $(call box_file,$(p)) $(FILE_URL)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
 	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
 	  LIBVIRT_VAGRANT=$(LIBVIRT_VAGRANT) scripts/test-box.sh $(p) \
-	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+	  $(FILE_URL)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
 # Integration tests, separate from make test (which checks the box itself):
 # generated example Vagrantfiles in fixtures/<provider>-<mode>/, one per way
@@ -208,6 +227,7 @@ fixtures-env:
 	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
 	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
 	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  HYPERV_BOX "$(call box_file,hyperv)" \
   PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
@@ -248,5 +268,5 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import boxes fixtures
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv boxes fixtures
 	rm -f packer-*.log build-*.out

@@ -19,6 +19,8 @@
 #   EXTRA_TOOLS more commands the build needs, e.g. curl
 #   VZ          optional (make ... VARIANT=docker builds and tests a vz box
 #               with vagrant-vz and vfkit) or none (the default)
+#   HYPERV      optional (PROVIDERS=hyperv builds a Hyper-V box, amd64 only)
+#               or none (the default)
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
 # make build: PROVIDERS=libvirt skips VirtualBox. VARIANT=docker makes the vz
@@ -220,8 +222,11 @@ check_platform() {
   ok "$PLATFORM"
   case $HOST_OS in
     windows)
-      fail "native Windows is not a supported build host (the builds use HVF on macOS or KVM on Linux; Hyper-V is on the roadmap)"
+      fail "native Windows is not a supported build host (the builds use HVF on macOS or KVM on Linux)"
       fix "build inside WSL2 on Windows 11 with nested virtualization (/dev/kvm), then run this check there"
+      if [ "${HYPERV:-none}" != none ]; then
+        note "Windows is where the Hyper-V box is tested: copy it into boxes/, then make test PROVIDERS=hyperv"
+      fi
       return 1 ;;
     other)
       fail "$PLATFORM is not a supported build host (macOS or Linux only)"
@@ -475,6 +480,22 @@ check_vz() {
   note "Network access, or it fails with \"No route to host\""
 }
 
+# The hyperv box is built with the same tools as the libvirt box, so there is
+# nothing more to install; it is only checked when PROVIDERS asks for it.
+check_hyperv() {
+  case " ${PROVIDERS:-} " in *" hyperv "*) ;; *) return ;; esac
+  section "Hyper-V"
+  if [ "${HYPERV:-none}" = none ]; then
+    fail "$BOX has no Hyper-V box"
+  elif [ "$HOST_ARCH" != amd64 ]; then
+    fail "the hyperv box is amd64 only, and boxes are never emulated"
+    fix "build it on an amd64 host"
+  else
+    ok "builds here with the libvirt box's tools"
+    note "make test PROVIDERS=hyperv needs a Windows host with Hyper-V"
+  fi
+}
+
 # On Linux, KVM must not hold VT-x while it is idle, or VirtualBox VMs
 # cannot start (see deps_kvm_for_virtualbox in install-deps-lib.sh).
 check_kvm_for_virtualbox() {
@@ -526,6 +547,7 @@ doctor_main() {
     check_vagrant
     check_virtualbox
     check_vz
+    check_hyperv
     check_publish
     check_disk
   fi

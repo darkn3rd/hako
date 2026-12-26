@@ -3,6 +3,7 @@
 #
 #   make build                      # libvirt + virtualbox boxes into boxes/
 #   make build PROVIDERS=libvirt    # just one provider
+#   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
 #   make test                       # vagrant up each box from a local catalog
 #   make publish                    # GitHub release + update ../ubuntu-26.04.json
 #
@@ -55,6 +56,15 @@ ifndef QEMU_SHARE
 QEMU_SHARE := $(shell brew --prefix 2>/dev/null || echo /opt/homebrew)/share/qemu
 endif
 
+# Vagrant on Windows (make test PROVIDERS=hyperv) needs file:///C:/... URLs.
+FILE_URL := $(if $(findstring _NT,$(shell uname -s)),file:///$(shell cygpath -m "$(CURDIR)"),file://$(CURDIR))
+
+ifneq ($(filter hyperv,$(PROVIDERS)),)
+ifneq ($(ARCH),amd64)
+$(error the hyperv box is amd64 only, and boxes are never emulated: build it on an amd64 host)
+endif
+endif
+
 # Under Rosetta, an Apple Silicon Mac reports itself as x86_64, so the build
 # would pick amd64 and fail, since boxes are never emulated. Stop early instead.
 ifeq ($(shell sysctl -n sysctl.proc_translated 2>/dev/null),1)
@@ -68,6 +78,7 @@ TAG           := $(NAME)-v$(VERSION)
 RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
 LIBVIRT_IMAGE := output-libvirt/hako-$(BASE_NAME)-$(ARCH).qcow2
+HYPERV_IMAGE  := output-hyperv/hako-$(BASE_NAME)-$(ARCH)-hyperv.qcow2
 DOCKER_IMAGE  := output-docker/hako-$(BASE_NAME)-$(ARCH)-docker.qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
@@ -76,7 +87,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_name=$(OS) \
                -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var qemu_share_dir=$(QEMU_SHARE)
 
-.PHONY: all init build build-libvirt build-virtualbox build-vz build-docker-image test local-catalog catalog check-size publish clean
+.PHONY: all init build build-libvirt build-virtualbox build-hyperv build-vz build-docker-image test local-catalog catalog check-size publish clean
 
 all: build test
 
@@ -93,6 +104,20 @@ build-libvirt:
 build-virtualbox: $(LIBVIRT_IMAGE)
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) .
+
+ifeq ($(VARIANT),)
+# Hyper-V (amd64): boot a copy of the finished libvirt image under QEMU, add
+# the guest daemons and boot drivers, and package it with a VHDX. Built on
+# the same hosts as the libvirt box; make test PROVIDERS=hyperv needs Windows.
+build-hyperv: $(LIBVIRT_IMAGE)
+	cd packer && packer build -force -only=hako-hyperv.qemu.hyperv $(PACKER_VARS) \
+	  -var base_image=$(LIBVIRT_IMAGE) \
+	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
+	../scripts/make-hyperv-box.sh $(HYPERV_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
+else
+build-hyperv:
+	@echo "the hyperv box is only built without VARIANT" >&2; exit 1
+endif
 
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt VARIANT=
@@ -120,11 +145,11 @@ endif
 local-catalog:
 	rm -f $(LOCAL_CATALOG)
 	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
-	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
+	  $(call box_file,$(p)) $(FILE_URL)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
 	@$(foreach p,$(PROVIDERS),BOX=$(BOX) VARIANT=$(VARIANT) MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
-	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+	  $(FILE_URL)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
@@ -161,5 +186,5 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import output-docker boxes
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv output-docker boxes
 	rm -f packer-*.log build-*.out
