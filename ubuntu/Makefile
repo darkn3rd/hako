@@ -200,6 +200,7 @@ fixtures-env:
 	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
 	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
 	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  HYPERV_BOX "$(call box_file,hyperv)" \
 	  PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
