@@ -453,6 +453,8 @@ Gentoo, Rocky Linux and AlmaLinux have fixtures (`<distro>/scripts/fixtures`).
 On amd64 every provider but Hyper-V has both modes, because the disks boot either way:
 Gentoo's box is built hybrid BIOS/UEFI, and the Rocky Linux and AlmaLinux
 disks are hybrid as in their GenericCloud images. arm64 is UEFI only.
+Ubuntu and Debian have fixtures too, and their amd64 disks are hybrid as in
+their cloud images.
 
 | Fixture           | Provider        | Boot mode | Needs                                  |
 |-------------------|-----------------|-----------|----------------------------------------|
@@ -485,7 +487,12 @@ make fixtures-test FIXTURES="virtualbox-uefi"   # only some
   `almalinux/`, `make test`, the fixtures and `make publish` take the newest
   box in `boxes/` for this architecture, and stop with "run make build
   first" when there is none; `make build` dates a new box today. Pass
-  `VERSION=` to pick another.
+  `VERSION=` to pick another. In the other directories `VERSION` is today
+  unless you pass it.
+- Ubuntu builds only on macOS, but its fixtures also run on Linux with a box
+  copied into `ubuntu/boxes/`:
+  `make fixtures-test VERSION=2026.11.21 PROVIDERS=libvirt`. They cover the
+  base box, not `VARIANT=docker`.
 - The VirtualBox box ships set to UEFI; `virtualbox-bios` switches it to
   BIOS with `vb.customize ["modifyvm", :id, "--firmware", "bios"]`.
 - UEFI firmware for qemu and libvirt comes from the same place as the build:
@@ -1143,8 +1150,8 @@ Inside each distro directory:
   scripts/             provisioning, OVF, test helpers; doctor, install-deps
                        and requirements.sh (mise tasks)
   vagrantfiles/box.rb  Vagrantfile embedded in the boxes
-  fixtures/            Gentoo, Rocky Linux and AlmaLinux: generated example
-                       Vagrantfiles per provider and boot mode
+  fixtures/            Ubuntu, Debian, Gentoo, Rocky Linux and AlmaLinux:
+                       generated example Vagrantfiles per provider and boot mode
                        (scripts/fixtures; not committed)
 ```
 

@@ -5,6 +5,8 @@
 #   make build PROVIDERS=libvirt    # just one provider
 #   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
 #   make test                       # vagrant up each box from a local catalog
+#   make fixtures                   # example Vagrantfiles per provider and boot mode
+#   make fixtures-test              # boot each one that this machine can run
 #   make publish                    # GitHub release + update ../ubuntu-26.04.json
 #
 # VARIANT=docker works on hako/ubuntu-26.04-docker instead: the finished
@@ -69,6 +71,21 @@ endif
 # would pick amd64 and fail, since boxes are never emulated. Stop early instead.
 ifeq ($(shell sysctl -n sysctl.proc_translated 2>/dev/null),1)
 $(error make is running under Rosetta (x86_64) on Apple Silicon; run it from a native arm64 shell, for example: arch -arm64 make $(MAKECMDGOALS))
+endif
+
+# Only the fixtures use these three. The build is macOS only, but a box copied
+# into boxes/ can be checked on Linux too, where the UEFI firmware is packaged
+# apart from QEMU: pick the first pair found (Debian/Ubuntu, Arch, Fedora).
+# On a Mac both stay empty: the firmware is in QEMU_SHARE.
+HOST_OS     := $(shell uname -s)
+QEMU_BINARY := $(if $(filter arm64,$(ARCH)),qemu-system-aarch64,qemu-system-x86_64)
+ifneq ($(HOST_OS),Darwin)
+efi_pairs := /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd \
+             /usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd \
+             /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd
+efi_pair  := $(firstword $(foreach p,$(efi_pairs),$(if $(wildcard $(subst :, ,$(p))),$(p))))
+EFI_CODE  ?= $(word 1,$(subst :, ,$(efi_pair)))
+EFI_VARS  ?= $(word 2,$(subst :, ,$(efi_pair)))
 endif
 
 # The catalog lives at the repo root: GitHub Pages serves it from there.
@@ -155,6 +172,36 @@ test: local-catalog
 	@$(foreach p,$(PROVIDERS),BOX=$(BOX) VARIANT=$(VARIANT) MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
 	  $(FILE_URL)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
+# Integration tests, separate from make test (which checks the box itself):
+# generated example Vagrantfiles in fixtures/<provider>-<mode>/, one per way
+# of booting the box (see scripts/fixtures). FIXTURES= picks some by name.
+FIXTURES ?=
+
+.PHONY: fixtures fixtures-test fixtures-list fixtures-env
+
+ifeq ($(VARIANT),)
+fixtures: local-catalog
+	bash scripts/fixtures gen $(FIXTURES)
+
+fixtures-test: local-catalog
+	bash scripts/fixtures test $(FIXTURES)
+
+fixtures-list:
+	@bash scripts/fixtures list
+else
+fixtures fixtures-test fixtures-list:
+	@echo "the fixtures cover only the box without VARIANT" >&2; exit 1
+endif
+
+# The settings scripts/fixtures needs, as shell assignments.
+fixtures-env:
+	@printf "%s='%s'\n" \
+	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
+	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
+	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  PROVIDERS "$(strip $(PROVIDERS))"
+
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
 	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
@@ -192,3 +239,4 @@ publish: check-size
 clean:
 	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv output-docker boxes
 	rm -f packer-*.log build-*.out
+	rm -rf fixtures
