@@ -12,3 +12,4 @@ EXTRA_TOOLS="curl"
 # issue 833); 7.2.18 supports it.
 VIRTUALBOX_MIN=7.2.18
 VIRTUALBOX_MIN_WHY="Guest Additions for the EL 10.3 kernel"
+HYPERV=optional

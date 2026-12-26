@@ -8,3 +8,4 @@ SUPPORTED="macos/arm64 macos/amd64 linux/arm64 linux/amd64"
 # when VirtualBox is installed.
 if [ "${DOCTOR_UNAME_S:-$(uname -s)}" = Darwin ]; then VIRTUALBOX=required; else VIRTUALBOX=optional; fi
 EXTRA_TOOLS="curl"
+HYPERV=optional

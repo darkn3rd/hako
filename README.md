@@ -7,18 +7,21 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | Box                 | Architecture | Providers                                     |
 |---------------------|--------------|-----------------------------------------------|
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
-| `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
+| `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
-| `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
-| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
-| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/freebsd-15.1` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/nixos-26.05`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
+
+`hyperv` is Vagrant's built-in Hyper-V provider on Windows; see
+[Hyper-V](#hyper-v).
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -306,6 +309,82 @@ considered:
 Option 1 keeps a single base: both boxes are the same configured cloud
 image, the VirtualBox build is short, and no installer runs at all.
 
+### Hyper-V
+
+```bash
+make build PROVIDERS=hyperv      # amd64 hosts only; also builds the libvirt image if there is none
+```
+
+Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo have a Hyper-V box (amd64
+only). It isn't in the default `PROVIDERS`: name it. No Windows machine is
+needed to build it, because Packer's Hyper-V builders aren't used: like the
+VirtualBox box, it is made from the finished libvirt image, which stays as it
+is.
+
+1. Packer boots a copy of the image under QEMU (`packer/hyperv.pkr.hcl`), and
+   `scripts/hyperv.sh` installs the guest daemons and `cifs-utils`:
+
+   | Distro | Guest daemons |
+   |---|---|
+   | Ubuntu | `linux-cloud-tools-virtual`, plus the package for the box's kernel |
+   | Debian | `hyperv-daemons` |
+   | Rocky Linux, AlmaLinux | `hypervkvpd`, `hypervvssd` |
+   | Gentoo | none packaged: built from `tools/hv` in `sys-kernel/gentoo-sources` |
+
+   The KVP daemon tells Hyper-V the VM's IP address, which is how Vagrant
+   finds the VM. `cifs-utils` is for Vagrant's shared folders, which are SMB
+   mounts on Hyper-V.
+2. `../scripts/hyperv-guest.sh` puts `hv_vmbus`, `hv_storvsc` and `hv_netvsc`
+   in the initramfs and stops the build if they aren't there: the build VM's
+   disk is virtio, so a box that can't find a Hyper-V disk would otherwise
+   only show up on Windows.
+3. `../scripts/make-hyperv-box.sh` converts the image to a dynamic VHDX and
+   adds the VM configuration, a small XML file that Vagrant turns into a new
+   VM.
+
+The VM is **Generation 2** (UEFI), with 2 CPUs and 2 GB of memory (not
+dynamic), and Secure Boot is off, because Gentoo's boot loader and kernel
+aren't signed. For the other four you can try it with Microsoft's certificate
+for Linux, with the VM stopped (not tested):
+`Set-VMFirmware <vm> -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority`.
+
+#### Using it
+
+On Windows, from an elevated PowerShell (or as a member of Hyper-V
+Administrators):
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box     = "hako/debian-13"
+  config.vm.box_url = "https://darkn3rd.github.io/hako/debian-13.json"
+  config.vm.network "public_network", bridge: "Default Switch"
+  config.vm.provider "hyperv" do |hv|
+    hv.memory = 2048
+    hv.cpus   = 2
+  end
+end
+```
+
+```powershell
+vagrant up --provider=hyperv
+```
+
+- **Network switch.** The VM needs a virtual switch with DHCP. Windows 10 and
+  11 have one, "Default Switch". Windows Server has none until you create it:
+  use an external switch (`New-VMSwitch`) on a network with DHCP. With one
+  switch Vagrant uses it; with several it asks, unless `bridge:` names one.
+- **Shared folders** ask for your Windows user name and password (SMB). Turn
+  the default one off with
+  `config.vm.synced_folder ".", "/vagrant", disabled: true`.
+- **Network boot is tried first.** Vagrant creates the VM before it attaches
+  the disk, so Hyper-V puts the network adapter ahead of the disk, and each
+  start waits for network boot to give up. A box can't change that. To fix it
+  for a VM, once, with the VM stopped:
+
+  ```powershell
+  Set-VMFirmware <vm> -FirstBootDevice (Get-VMHardDiskDrive <vm>)
+  ```
+
 ## Testing
 
 ```bash
@@ -344,6 +423,18 @@ because Vagrant loads the first Vagrantfile it finds walking up from the
 current directory, and an unrelated one in a parent of the repository would
 break the run.
 
+The Hyper-V box can only be tested on Windows. Copy it into the distro's
+`boxes/` there, and run `make test` from an elevated MSYS2 or Git Bash shell
+with `make`, `jq`, `shasum` and Vagrant on its `PATH`. `HYPERV_SWITCH` names
+the virtual switch when there is more than one:
+
+```bash
+make test PROVIDERS=hyperv VERSION=2026.12.26 HYPERV_SWITCH="Default Switch"
+```
+
+Besides the usual checks, it checks that the VM is Generation 2 and that the
+KVP daemon runs.
+
 ### Testing example Vagrantfiles
 
 `make test` checks the box itself. `make fixtures-test` is a separate set of
@@ -356,7 +447,7 @@ fixtures also check the default `/vagrant` shared folder. The Vagrantfiles
 are test fixtures: generated into `<distro>/fixtures/` and not committed.
 
 Gentoo, Rocky Linux and AlmaLinux have fixtures (`<distro>/scripts/fixtures`).
-On amd64 every provider has both modes, because the disks boot either way:
+On amd64 every provider but Hyper-V has both modes, because the disks boot either way:
 Gentoo's box is built hybrid BIOS/UEFI, and the Rocky Linux and AlmaLinux
 disks are hybrid as in their GenericCloud images. arm64 is UEFI only.
 
@@ -368,6 +459,7 @@ disks are hybrid as in their GenericCloud images. arm64 is UEFI only.
 | `libvirt-uefi`    | vagrant-libvirt | UEFI      | amd64; the above, plus OVMF firmware   |
 | `virtualbox-bios` | VirtualBox      | BIOS      | amd64; VirtualBox                      |
 | `virtualbox-uefi` | VirtualBox      | UEFI      | VirtualBox                             |
+| `hyperv-uefi`     | Hyper-V         | UEFI      | amd64; Windows with Hyper-V, `PROVIDERS=hyperv` |
 
 ```bash
 cd rockylinux               # the distro directory
@@ -1033,14 +1125,16 @@ endeavouros/           EndeavourOS box (same layout)
 scripts/               shared by every distro: catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
-                       scripts/install-deps)
+                       scripts/install-deps), and the Hyper-V box's
+                       hyperv-guest.sh, make-hyperv-box.sh and
+                       hyperv-test-lib.sh
 third_party/moby/      Moby's check-config.sh, run by every test script
 
 Inside each distro directory:
   Makefile             build / test / publish
   mise.toml            tools (packer, jq, gh) and tasks: deps, doctor, and
                        build/test/publish calling make
-  packer/              Packer templates (qemu + virtualbox-ovf sources)
+  packer/              Packer templates (qemu + virtualbox-ovf sources; hyperv.pkr.hcl)
   cloud-init/          NoCloud seed used only during the libvirt build
   files/               network, cloud-init and systemd files put in the box
   scripts/             provisioning, OVF, test helpers; doctor, install-deps
@@ -1067,18 +1161,12 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    Never emulate: each architecture is built on a host of its own.
 2. **A `qemu` catalog entry** pointing at the same libvirt box file, as bento
    does, so vagrant-qemu users get a direct provider match.
-3. **Hyper-V (amd64)**, which bento's 26.04 box does not offer:
-   - add `linux-cloud-tools` to the base image (`hv_kvp_daemon`, which
-     Vagrant needs to learn the VM's IP) and check that the initramfs has
-     `hv_vmbus`, `hv_netvsc` and `hv_storvsc`;
-   - convert the amd64 image with
-     `qemu-img convert -O vhdx -o subformat=dynamic` and package it as a
-     `hyperv` box (`Virtual Hard Disks/`, VM config if needed, and
-     `metadata.json` with `provider: hyperv`), for a Generation 2 VM with
-     Secure Boot off or the "Microsoft UEFI Certificate Authority" template;
-   - test on a Windows host (`vagrant up --provider hyperv` as
-     administrator) with the same boot-time and SSH checks;
-   - Hyper-V on Windows on ARM (arm64) is a later option.
+3. **Hyper-V (amd64): boot and publish the boxes.** The build exists for
+   Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (see
+   [Hyper-V](#hyper-v)). What is left is to run `make test PROVIDERS=hyperv`
+   on a Windows host for each and publish them. The other distros, and
+   Hyper-V on Windows on ARM (arm64), are later options.
+
 4. **Optional: register `hako/ubuntu-26.04` on the HCP Vagrant Registry**
    (free for public boxes), with provider URLs pointing at the GitHub
    release assets, so `config.vm.box = "hako/ubuntu-26.04"` works without

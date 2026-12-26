@@ -21,6 +21,7 @@ output-*/
 *.qcow2
 *.img
 *.vmdk
+*.vhdx
 *.ovf
 *.vdi
 *.log

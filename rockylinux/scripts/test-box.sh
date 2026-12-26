@@ -7,7 +7,7 @@
 #     (unless DOCKER_TEST=0) Docker runs containers with networking
 # then destroy the VM.
 #
-#   scripts/test-box.sh PROVIDER(libvirt|virtualbox) CATALOG_URL VERSION
+#   scripts/test-box.sh PROVIDER(libvirt|virtualbox|hyperv) CATALOG_URL VERSION
 set -euo pipefail
 
 box=hako/rockylinux-10
@@ -15,6 +15,8 @@ box=hako/rockylinux-10
 provider=$1 catalog_url=$2 version=$3
 # Vendored from moby/moby (see third_party/moby/README.md).
 check_config=$(cd "$(dirname "$0")/../../third_party/moby" && pwd)/check-config.sh
+. "$(dirname "$0")/../../scripts/hyperv-test-lib.sh"
+check_config=$(host_path "$check_config")
 # Runs as root in the guest, only for the Docker test.
 # (Docker's repository for CentOS/RHEL, as Docker documents for Rocky Linux.)
 docker_install='curl -fsSL -o /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/centos/docker-ce.repo && dnf -y -q install docker-ce docker-ce-cli containerd.io'
@@ -24,6 +26,7 @@ case $provider in
   # vagrant-qemu on macOS, vagrant-libvirt on Linux (set by the Makefile).
   libvirt)    vagrant_provider=${LIBVIRT_VAGRANT:-qemu} ;;
   virtualbox) vagrant_provider=virtualbox ;;
+  hyperv)     vagrant_provider=hyperv ;;  # on Windows only
   *) echo "unknown provider $provider" >&2; exit 2 ;;
 esac
 
@@ -36,6 +39,7 @@ if [[ $vagrant_provider == libvirt ]] && ! libvirt_reachable; then
 fi
 
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/hako-test.XXXXXX")
+workdir=$(host_path "$workdir")
 trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$workdir"' EXIT
 
 # Run every Vagrant command from the scratch dir: Vagrant loads the first
@@ -67,6 +71,7 @@ Vagrant.configure("2") do |config|
     lv.memory = 2048
     lv.cpus   = 2
   end
+$([[ $provider != hyperv ]] || hyperv_vagrant_config)
 end
 VF
 
@@ -80,7 +85,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 echo "$out"
-total=$(printf '%s\n' "$out" | sed -n 's/.*= \(.*\)$/\1/p' | head -1)
+total=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/.*= \(.*\)$/\1/p' | head -1)
 # LC_ALL=C: gawk 5.4.0 with no locale set never matches /s$/, which made this
 # parse silently return 0.0.
 seconds=$(printf '%s\n' "$total" | LC_ALL=C awk '{
@@ -114,6 +119,10 @@ vagrant ssh -c 'set -e
 
 if [[ $provider == virtualbox ]]; then
   vagrant ssh -c 'set -e; mount -t vboxsf; test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
+fi
+
+if [[ $provider == hyperv ]]; then
+  vagrant ssh -c "$hyperv_guest_check"
 fi
 
 # A second boot must work too (no first-boot-only luck).
