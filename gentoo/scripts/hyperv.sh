@@ -15,8 +15,24 @@ set -euxo pipefail
 # deletes it again, with the downloads).
 emerge-webrsync --quiet
 
-# Vagrant's shared folders on Hyper-V are SMB mounts.
+# Vagrant's shared folders on Hyper-V are SMB mounts. mount.cifs needs neither
+# default flag turned off here: acl depends on all of Samba, which the binhost
+# doesn't have for this profile, and ads on Kerberos. The setting stays in the
+# box, or the next upgrade there would compile Samba.
+install -d -m 0755 /etc/portage/package.use
+cat > /etc/portage/package.use/hako-hyperv <<'EOF'
+# Added by hako: mounting SMB shares needs neither Samba nor Kerberos.
+net-fs/cifs-utils -acl -ads
+EOF
+installed() { (cd /var/db/pkg && printf '=%s\n' */* | LC_ALL=C sort); }
+before=$(installed)
 emerge --quiet net-fs/cifs-utils
+# Of the packages that added, remove those only needed to build it (docutils
+# and its dependencies). --depclean keeps any that something still needs, but
+# not cifs-utils itself if it is named here.
+mapfile -t added < <(LC_ALL=C comm -13 <(echo "$before") <(installed) | grep -v '^=net-fs/cifs-utils-')
+emerge --depclean --with-bdeps=n --quiet "${added[@]}"
+command -v mount.cifs
 
 cpv=$(portageq best_visible / sys-kernel/gentoo-sources)
 [ -n "$cpv" ] || { echo "no visible sys-kernel/gentoo-sources" >&2; exit 1; }

@@ -1161,11 +1161,11 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    Never emulate: each architecture is built on a host of its own.
 2. **A `qemu` catalog entry** pointing at the same libvirt box file, as bento
    does, so vagrant-qemu users get a direct provider match.
-3. **Hyper-V (amd64): boot and publish the boxes.** The build exists for
+3. **Hyper-V (amd64): publish the boxes.** The build exists for
    Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (see
-   [Hyper-V](#hyper-v)). What is left is to run `make test PROVIDERS=hyperv`
-   on a Windows host for each and publish them. The other distros, and
-   Hyper-V on Windows on ARM (arm64), are later options.
+   [Hyper-V](#hyper-v)), and each box passed `make test PROVIDERS=hyperv` on
+   Windows Server 2025. What is left is to publish them. The other distros,
+   and Hyper-V on Windows on ARM (arm64), are later options.
 
 4. **Optional: register `hako/ubuntu-26.04` on the HCP Vagrant Registry**
    (free for public boxes), with provider URLs pointing at the GitHub

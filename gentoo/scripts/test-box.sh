@@ -123,6 +123,7 @@ if [[ $provider == virtualbox ]]; then
 fi
 
 if [[ $provider == hyperv ]]; then
+  # shellcheck disable=SC2154  # set in hyperv-test-lib.sh
   vagrant ssh -c "$hyperv_guest_check"
 fi
 

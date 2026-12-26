@@ -311,7 +311,7 @@ is about 1.1 GB.
 
 `make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
 libvirt image; [the main README](../README.md#hyper-v) describes how it is
-built and used. Two things are particular to Gentoo:
+built and used. Three things are particular to Gentoo:
 
 - **The kernel stays.** `gentoo-kernel` already has the Hyper-V drivers and
   `cifs` as modules, so unlike the VirtualBox box this one needs no other
@@ -321,6 +321,9 @@ built and used. Two things are particular to Gentoo:
   `sys-kernel/gentoo-sources`, which Portage downloads, verifies and unpacks
   without installing, and adds systemd units and a udev rule
   (`files/hyperv/`). Portage doesn't track them, so updates don't touch them.
+- **`cifs-utils` is built without `acl` and `ads`**
+  (`/etc/portage/package.use/hako-hyperv`). Those flags are on by default and
+  need Samba, which would be compiled, and Kerberos; mounting shares doesn't.
 
 ## VirtualBox
 
