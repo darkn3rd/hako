@@ -238,7 +238,8 @@ guest_script='set -e
 mode=bios; [ -d /sys/firmware/efi ] && mode=uefi
 echo "boot mode: $mode (expected $want)"
 [ "$mode" = "$want" ] || { echo "FAIL: booted in $mode mode, not $want" >&2; exit 1; }
-sudo -n true && echo "passwordless sudo: ok"
+sudo -n true
+echo "passwordless sudo: ok"
 state=$(systemctl is-system-running --wait || true)
 echo "system state: $state"
 if [ "$state" != running ]; then systemctl --failed --no-pager; exit 1; fi
