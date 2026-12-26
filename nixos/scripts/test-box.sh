@@ -125,12 +125,15 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   cat /etc/hako-release
   nixos-version
   test -e /etc/NIXOS
-  test "$(ls -d /nix/var/nix/profiles/system-*-link | wc -l)" -eq 1 && echo "one system generation"
-  sudo nix-channel --list | grep -q "^nixos " && echo "channel: $(sudo nix-channel --list)"
+  test "$(ls -d /nix/var/nix/profiles/system-*-link | wc -l)" -eq 1
+  echo "one system generation"
+  sudo nix-channel --list | grep -q "^nixos "
+  echo "channel: $(sudo nix-channel --list)"
   networkctl list --no-pager
   state=$(systemctl is-system-running --wait || true)
   echo "system state: $state"

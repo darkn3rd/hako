@@ -105,12 +105,14 @@ echo "boot time (kernel start to sshd): ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   cat /etc/alpine-release /etc/hako-release
   # The box'"'"'s own network config: DHCP on eth0 (Vagrant may append).
   grep -q "^iface eth0 inet dhcp" /etc/network/interfaces
   ip -4 -br addr show eth0
-  test "$(apk info -e linux-virt linux-lts linux-edge | wc -l)" -eq 1 && echo "one kernel: $(uname -r)"
+  test "$(apk info -e linux-virt linux-lts linux-edge | wc -l)" -eq 1
+  echo "one kernel: $(uname -r)"
   crashed=$(sudo rc-status --crashed || true)
   if [ -n "$crashed" ]; then echo "FAIL: crashed services: $crashed" >&2; exit 1; fi
   rc-status default'
