@@ -358,6 +358,7 @@ Vagrant.configure("2") do |config|
   config.vm.box     = "hako/debian-13"
   config.vm.box_url = "https://darkn3rd.github.io/hako/debian-13.json"
   config.vm.network "public_network", bridge: "Default Switch"
+  config.vm.synced_folder ".", "/vagrant", disabled: true
   config.vm.provider "hyperv" do |hv|
     hv.memory = 2048
     hv.cpus   = 2
@@ -373,9 +374,10 @@ vagrant up --provider=hyperv
   11 have one, "Default Switch". Windows Server has none until you create it:
   use an external switch (`New-VMSwitch`) on a network with DHCP. With one
   switch Vagrant uses it; with several it asks, unless `bridge:` names one.
-- **Shared folders** ask for your Windows user name and password (SMB). Turn
-  the default one off with
-  `config.vm.synced_folder ".", "/vagrant", disabled: true`.
+- **Shared folders** are SMB mounts, and Vagrant asks for your Windows user
+  name and password. The box has `cifs-utils` for them, but mounting one
+  hasn't been tested yet, so the example turns the default one off; remove
+  that line to try it.
 - **Network boot is tried first.** Vagrant creates the VM before it attaches
   the disk, so Hyper-V puts the network adapter ahead of the disk, and each
   start waits for network boot to give up. A box can't change that. To fix it

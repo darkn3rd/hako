@@ -29,9 +29,12 @@ before=$(installed)
 emerge --quiet net-fs/cifs-utils
 # Of the packages that added, remove those only needed to build it (docutils
 # and its dependencies). --depclean keeps any that something still needs, but
-# not cifs-utils itself if it is named here.
+# not cifs-utils itself if it is named here. With no package named it would
+# clean the whole system, so skip it when nothing was added.
 mapfile -t added < <(LC_ALL=C comm -13 <(echo "$before") <(installed) | grep -v '^=net-fs/cifs-utils-')
-emerge --depclean --with-bdeps=n --quiet "${added[@]}"
+if [ "${#added[@]}" -gt 0 ]; then
+  emerge --depclean --with-bdeps=n --quiet "${added[@]}"
+fi
 command -v mount.cifs
 
 cpv=$(portageq best_visible / sys-kernel/gentoo-sources)
