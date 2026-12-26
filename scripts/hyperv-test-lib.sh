@@ -47,6 +47,7 @@ EOF
 # shellcheck disable=SC2034  # used by the scripts that source this file
 hyperv_guest_check='set -e
   test "$(systemd-detect-virt)" = microsoft
-  test -d /sys/firmware/efi && echo "Hyper-V Generation 2: ok"
+  test -d /sys/firmware/efi
+  echo "Hyper-V Generation 2: ok"
   systemctl is-active hv-kvp-daemon.service hypervkvpd.service | grep -qx active
   echo "Hyper-V KVP daemon: ok"'
