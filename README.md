@@ -319,7 +319,8 @@ Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo have a Hyper-V box (amd64
 only). It isn't in the default `PROVIDERS`: name it. No Windows machine is
 needed to build it, because Packer's Hyper-V builders aren't used: like the
 VirtualBox box, it is made from the finished libvirt image, which stays as it
-is.
+is. The libvirt box must have the same `VERSION` (today, unless you pass one),
+or the build stops: an old image is never packaged under a new date.
 
 1. Packer boots a copy of the image under QEMU (`packer/hyperv.pkr.hcl`), and
    `scripts/hyperv.sh` installs the guest daemons and `cifs-utils`:

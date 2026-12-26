@@ -92,11 +92,12 @@ XML
 
 # Store the VHDX in full: Hyper-V refuses one stored as an NTFS sparse file.
 # GNU tar does that unless given -S, but bsdtar (macOS) looks for holes by
-# default and has to be told not to.
-tar_full=
-case $(tar --version) in *bsdtar*) tar_full=--no-read-sparse ;; esac
+# default and has to be told not to. bsdtar also stores extended attributes
+# (com.apple.provenance on every file), which mean nothing on Windows.
+set --
+case $(tar --version) in *bsdtar*) set -- --no-read-sparse --no-xattrs ;; esac
 # COPYFILE_DISABLE: macOS's tar would otherwise add ._* files for extended
 # attributes, and Vagrant takes the first *.xml it finds as the VM.
-COPYFILE_DISABLE=1 tar ${tar_full:+"$tar_full"} -C "$WORK_DIR" -czf "$OUT_BOX" \
+COPYFILE_DISABLE=1 tar "$@" -C "$WORK_DIR" -czf "$OUT_BOX" \
   metadata.json Vagrantfile "Virtual Machines" "Virtual Hard Disks"
 echo "Built Hyper-V box: $OUT_BOX"
