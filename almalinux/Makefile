@@ -177,11 +177,10 @@ build-virtualbox: $(LIBVIRT_IMAGE)
 # Hyper-V (amd64): boot a copy of the finished libvirt image under QEMU, add
 # the guest daemons and boot drivers, and package it with a VHDX. Built on
 # the same hosts as the libvirt box; make test PROVIDERS=hyperv needs Windows.
-# The libvirt box of this VERSION must exist, so that an old image is not
-# packaged under a new date.
+# The image must be the one in this VERSION's libvirt box, so that it is not
+# packaged under another date.
 build-hyperv: $(LIBVIRT_IMAGE)
-	@[ -f $(call box_file,libvirt) ] || { \
-	  echo "the hyperv box is made from the libvirt image of the same VERSION, and there is no $(call box_file,libvirt): run make build-libvirt VERSION=$(VERSION) first, or pass the VERSION of the libvirt box you have" >&2; exit 1; }
+	@../scripts/check-libvirt-image.sh $(LIBVIRT_IMAGE) $(call box_file,libvirt) $(VERSION)
 	cd packer && packer build -force -only=hako-hyperv.qemu.hyperv $(PACKER_VARS) \
 	  -var cloud_image_url=unused -var cloud_image_checksum=none \
 	  -var base_image=$(LIBVIRT_IMAGE) \
