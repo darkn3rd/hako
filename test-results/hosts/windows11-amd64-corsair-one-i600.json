@@ -1,8 +1,32 @@
 {
   "arch": "amd64",
   "machine": "CORSAIR ONE i600",
-  "cpu": "Intel(R) Core(TM) Ultra 9 285K",
-  "cores": 24,
-  "threads": 24,
-  "memory_gb": 64
+  "memory_gb": 64,
+  "processors": [
+    {
+      "model": "Intel(R) Core(TM) Ultra 9 285K",
+      "count": 1,
+      "cores": 24,
+      "threads": 24,
+      "family": 6,
+      "model_number": 198,
+      "stepping": 2,
+      "level": "x86-64-v3",
+      "features": [
+        "sse4_2",
+        "popcnt",
+        "aes",
+        "pclmulqdq",
+        "sha_ni",
+        "avx",
+        "f16c",
+        "fma",
+        "avx2",
+        "bmi1",
+        "bmi2",
+        "movbe",
+        "avx_vnni"
+      ]
+    }
+  ]
 }

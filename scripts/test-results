@@ -12,6 +12,8 @@
 #   scripts/test-results show [COMMIT]
 #       Print the results for a main commit (default: the last one tested) as
 #       Markdown tables, all hosts together.
+#   scripts/test-results hosts
+#       Print the processor and its features for every host, side by side.
 #   scripts/test-results check
 #       Check every file in test-results/.
 # shellcheck disable=SC2094  # basename doesn't read the file
@@ -41,36 +43,97 @@ cim() {
 
 host_arch() { case $(uname -m) in arm64|aarch64) echo arm64 ;; *) echo amd64 ;; esac; }
 
-# The hardware, which stays the same from run to run.
+# cpu_words: the processor's feature flags as this OS names them: Linux and Git Bash have /proc/cpuinfo, macOS has sysctl.
+cpu_words() {
+  if [[ $(uname -s) != Darwin ]]; then
+    sed -n 's/^\(flags\|Features\)[[:space:]]*: //p' /proc/cpuinfo | head -n 1
+  elif [[ $(host_arch) == arm64 ]]; then
+    { sysctl hw.optional 2>/dev/null || true; } | sed -n 's/^hw\.optional\.\(.*\.\)\{0,1\}\([A-Za-z0-9_]*\): 1$/\2/p'
+  else
+    sysctl -n machdep.cpu.features machdep.cpu.leaf7_features machdep.cpu.extfeatures 2>/dev/null || true
+  fi | tr '\n' ' '
+}
+
+# cpu_field NAME: family, model or stepping, which tell apart processors that
+# are sold under one name. x86 only.
+cpu_field() {
+  if [[ $(uname -s) == Darwin ]]; then
+    sysctl -n "machdep.cpu.$1" 2>/dev/null || true
+  else
+    local name=$1
+    if [[ $name == family ]]; then name='cpu family'; fi
+    sed -n "s/^${name}[[:space:]]*: \([0-9][0-9]*\)\$/\1/p" /proc/cpuinfo | head -n 1
+  fi
+}
+
+# The hardware, which stays the same from run to run. cores and threads are
+# for each processor.
 hardware_json() {
-  local machine='' cpu='' cores='' threads='' memory=''
+  local machine='' cpu='' count=1 cores='' threads='' memory='' family='' model='' stepping=''
   if [[ $(uname -s) == Darwin ]]; then
     machine=$(sysctl -n hw.model) cpu=$(sysctl -n machdep.cpu.brand_string)
+    count=$(sysctl -n hw.packages 2>/dev/null || echo 1)
     cores=$(sysctl -n hw.physicalcpu) threads=$(sysctl -n hw.logicalcpu)
+    cores=$((cores / count)) threads=$((threads / count))
     memory=$(sysctl -n hw.memsize | awk '{ printf "%d", $1 / 1024 }')
   elif on_windows; then
     machine=$(cim Win32_ComputerSystem Model) cpu=$(cim Win32_ComputerSystem Manufacturer)
     # Some makers repeat their name in the model.
     [[ $machine == "$cpu"* ]] || machine="$cpu $machine"
     cpu=$(cim Win32_Processor Name)
+    count=$(cim Win32_ComputerSystem NumberOfProcessors)
     cores=$(cim Win32_Processor NumberOfCores)
     threads=$(cim Win32_Processor NumberOfLogicalProcessors)
     memory=$(cim Win32_ComputerSystem TotalPhysicalMemory | awk '{ printf "%d", $1 / 1024 }')
   else
     machine=$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | paste -sd ' ' - || true)
     cpu=$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p' | head -n 1)
+    count=$(lscpu -p=SOCKET | grep -v '^#' | sort -u | wc -l | tr -d ' ')
     cores=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l | tr -d ' ')
     threads=$(getconf _NPROCESSORS_ONLN)
+    cores=$((cores / count)) threads=$((threads / count))
     memory=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
   fi
+  if [[ $(host_arch) == amd64 ]]; then
+    family=$(cpu_field family) model=$(cpu_field model) stepping=$(cpu_field stepping)
+  fi
+  # The features get Linux's names on every OS. Only those that matter to
+  # building and running boxes are kept (see test-results/README.md).
   # The system reports a little less memory than is installed: round up.
-  jq -n --arg arch "$(host_arch)" --arg machine "$machine" --arg cpu "$cpu" \
-    --arg cores "$cores" --arg threads "$threads" --arg memory "$memory" '
+  jq -n --arg arch "$(host_arch)" --arg machine "$machine" --arg cpu "$cpu" --arg count "$count" \
+    --arg cores "$cores" --arg threads "$threads" --arg memory "$memory" \
+    --arg family "$family" --arg model "$model" --arg stepping "$stepping" --arg words "$(cpu_words)" '
     def num: if . == "" then null else tonumber end;
     def text: if . == "" then null else . end;
-    { arch: $arch, machine: ($machine | text), cpu: ($cpu | text), cores: ($cores | num),
-      threads: ($threads | num),
-      memory_gb: ($memory | num | if . then . / 1048576 | ceil else . end) }'
+    def linux_name:
+      ascii_downcase
+      | {"pni": "sse3", "sse4.1": "sse4_1", "sse4.2": "sse4_2", "avx1.0": "avx", "abm": "lzcnt",
+         "sha": "sha_ni", "lahf": "lahf_lm", "pclmuldq": "pclmulqdq",
+         "advsimd": "asimd", "armv8_crc32": "crc32", "feat_crc32": "crc32", "feat_aes": "aes",
+         "feat_pmull": "pmull", "feat_sha256": "sha2", "feat_sha512": "sha512", "feat_lse": "atomics",
+         "feat_dotprod": "asimddp", "feat_bf16": "bf16", "feat_i8mm": "i8mm",
+         "feat_sme": "sme", "feat_sme2": "sme2"}[.] // sub("^avx512_"; "avx512");
+    ($words | [scan("[^ ]+") | linux_name] | unique) as $all
+    | def has_all($names): ($names - $all) == [];
+      (if $arch == "amd64"
+       then ["sse4_2", "popcnt", "aes", "pclmulqdq", "sha_ni", "avx", "f16c", "fma", "avx2", "bmi1", "bmi2", "movbe", "avx_vnni"]
+       else ["asimd", "crc32", "atomics", "aes", "pmull", "sha2", "sha512", "asimddp", "bf16", "i8mm", "sve", "sve2", "sme", "sme2"]
+       end) as $kept
+    | { arch: $arch, machine: ($machine | text), memory_gb: ($memory | num | if . then . / 1048576 | ceil else . end),
+        processors: [
+          { model: ($cpu | text), count: ($count | num), cores: ($cores | num), threads: ($threads | num) }
+          + (if $arch == "amd64" then
+               { family: ($family | num), model_number: ($model | num), stepping: ($stepping | num),
+                 # The levels of the x86-64 psABI. LZCNT is part of v3 too, but Git Bash leaves it out.
+                 level: (if $all == [] then null
+                   elif has_all(["cx16", "lahf_lm", "popcnt", "sse3", "ssse3", "sse4_1", "sse4_2"]) | not then "x86-64-v1"
+                   elif has_all(["avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "movbe"]) | not then "x86-64-v2"
+                   elif has_all(["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"]) | not then "x86-64-v3"
+                   else "x86-64-v4" end) }
+             else {} end)
+          + { features: (if $all == [] then null
+                else ($kept - ($kept - $all)) + [$all[] | select(test("^(avx512|amx)"))] end) }
+        ] }'
 }
 
 os_name() {
@@ -115,14 +178,17 @@ cmd_host() {
   local file=$dir/hosts/$1.json hardware
   hardware=$(hardware_json)
   mkdir -p "$dir/hosts"
-  if [[ -f $file ]]; then
-    # An ID stands for one machine: don't let a second one take it over.
-    # Values still null in the file (imported results) are filled in.
-    jq -e --argjson new "$hardware" 'with_entries(select(.value != null)) as $known
-      | $known | all(to_entries[]; $new[.key] == .value)' < "$file" >/dev/null ||
-      die "$file describes other hardware; pick another ID, or edit the file if this machine changed"
+  # An ID stands for one machine: don't let a second one take it over. Values
+  # that are null in the file are unknown, and features can change with the
+  # firmware or a hypervisor, so those are updated.
+  if [[ -f $file ]] && ! jq -e --argjson new "$hardware" '
+      def identity: del(.processors[]? | .features, .level);
+      identity as $old | ($new | identity) as $new
+      | [$old | paths(scalars)] | all(.[]; . as $p | ($old | getpath($p)) == ($new | getpath($p)))
+    ' < "$file" >/dev/null; then
+    die "$file describes other hardware; pick another ID, or edit the file if this machine changed"
   fi
-  if [[ ! -f $file ]] || jq -e 'any(.[]; . == null)' < "$file" >/dev/null; then
+  if [[ ! -f $file || $(jq -S . < "$file") != $(jq -S . <<<"$hardware") ]]; then
     printf '%s\n' "$hardware" > "$file"
     echo "wrote $file; commit it with the results:"
   fi
@@ -332,6 +398,30 @@ cmd_run() {
 
 result_files() { find "$dir" -path "$dir/20*" -name '*.json' | LC_ALL=C sort; }
 
+# all_hosts: {ID: contents} of hosts/.
+all_hosts() {
+  local f
+  for f in "$dir"/hosts/*.json; do
+    jq --arg id "$(basename "$f" .json)" '{key: $id, value: .}' < "$f"
+  done | jq -s from_entries
+}
+
+cmd_hosts() {
+  all_hosts | jq -r '
+    to_entries as $hosts
+    | ([$hosts[].value.processors[].features // [] | .[]] + ["avx", "avx2", "avx512f"] | unique) as $features
+    | def row($name; value): "| \($name) | " + ([$hosts[].value | value // "not recorded" | tostring] | join(" | ")) + " |";
+      "| | " + ([$hosts[].key] | join(" | ")) + " |",
+      "|---|" + ($hosts | map("---|") | add),
+      row("Machine"; .machine),
+      row("Processors"; [.processors[] | (if (.count // 1) > 1 then "\(.count) x " else "" end) + .model] | join(", ")),
+      row("Cores / threads of each"; .processors[0] | if .cores then "\(.cores) / \(.threads)" else null end),
+      row("Family, model, stepping"; if .arch == "arm64" then "–" else .processors[0] end | if type == "string" then . elif .family then "\(.family), \(.model_number), \(.stepping)" else null end),
+      row("Level"; if .arch == "amd64" then .processors[0].level else "arm64" end),
+      ($features[] | . as $f
+       | row("`\($f)`"; .processors[0].features | if . == null then null elif index($f) then "yes" else "no" end))'
+}
+
 cmd_show() {
   local match=${1:-} f files=() hosts
   if [[ -z $match ]]; then
@@ -341,18 +431,22 @@ cmd_show() {
   fi
   while IFS= read -r f; do files+=("$f"); done < <(result_files | grep -- "-${match:0:7}[^/]*/")
   [[ ${#files[@]} -gt 0 ]] || die "no results for main commit $match"
-  hosts=$(for f in "$dir"/hosts/*.json; do
-    jq --arg id "$(basename "$f" .json)" '{key: $id, value: .}' < "$f"
-  done | jq -s from_entries)
+  hosts=$(all_hosts)
   cat "${files[@]}" | jq -rs --argjson hosts "$hosts" '
     . as $files
     | def s: if . == null then "" else "\(.) s" end;
       def cell: tostring | gsub("\\|"; "\\|");
     "## main at \($files[0].commit.sha[0:7]): \($files[0].commit.subject)", "",
-    "| Host | Machine | CPU | Memory | OS | Tools |", "|---|---|---|---|---|---|",
+    "| Host | Machine | Processor | CPU features | Memory | OS | Tools |", "|---|---|---|---|---|---|---|",
     ([$files[] | .host as $id | .runs[] | {id: $id, os, tools}] | unique[]
      | $hosts[.id] as $m
-     | [.id, $m.machine // "", $m.cpu // "", (if $m.memory_gb then "\($m.memory_gb) GB" else "" end), .os,
+     | [.id, $m.machine // "", 
+        ([$m.processors[] | (if (.count // 1) > 1 then "\(.count) x " else "" end) + .model] | join(", ")),
+        ($m.processors[0] | if .features == null then "not recorded" else
+           ([.level | select(.)] + (if .level then
+              [("avx", "avx2", "avx512f") as $f | (if .features | index($f) then "" else "no " end)
+               + {"avx": "AVX", "avx2": "AVX2", "avx512f": "AVX-512"}[$f]] else .features end)) | join(", ") end),
+        (if $m.memory_gb then "\($m.memory_gb) GB" else "" end), .os,
         (.tools | to_entries | map("\(.key) \(.value)") | join(", "))]
      | "| " + (map(cell) | join(" | ")) + " |"),
     "",
@@ -375,6 +469,10 @@ cmd_show() {
 
 cmd_check() {
   local f bad='' problem
+  for f in "$dir"/hosts/*.json; do
+    jq -e '.arch and (.processors | length > 0 and all(.[]; .model))' < "$f" >/dev/null 2>&1 ||
+      { echo "$f: not a host file"; bad=1; }
+  done
   for f in $(result_files); do
     problem=$(jq -r --arg host "$(basename "$f" .json)" --arg name "$(basename "$(dirname "$f")")" '
       def need($keys): . as $o | $keys[] | select($o[.] == null) | "no \(.)";
@@ -397,6 +495,6 @@ cmd_check() {
 }
 
 case ${1:-} in
-  host|run|show|check) cmd=$1; shift; "cmd_$cmd" "$@" ;;
+  host|run|show|hosts|check) cmd=$1; shift; "cmd_$cmd" "$@" ;;
   *) usage ;;
 esac
