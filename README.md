@@ -444,6 +444,18 @@ make test PROVIDERS=hyperv VERSION=2026.12.26 HYPERV_SWITCH="Default Switch"
 Besides the usual checks, it checks that the VM is Generation 2 and that the
 KVP daemon runs.
 
+### Recording results
+
+`scripts/test-results` runs the same tests and records the results, timings and
+host in [`test-results/`](test-results/README.md), one file per `main` commit
+and host:
+
+```bash
+scripts/test-results host macos-arm64-m1max-1   # once per machine
+scripts/test-results run rockylinux test
+scripts/test-results show                       # Markdown tables
+```
+
 ### Testing example Vagrantfiles
 
 `make test` checks the box itself. `make fixtures-test` is a separate set of
@@ -1188,7 +1200,9 @@ scripts/               shared by every distro: catalog.sh and release-notes.sh
                        install-deps-lib.sh (each distro's scripts/doctor and
                        scripts/install-deps), and the Hyper-V box's
                        hyperv-guest.sh, make-hyperv-box.sh and
-                       hyperv-test-lib.sh
+                       hyperv-test-lib.sh. Also test-results, which runs and
+                       records the tests
+test-results/          test results and timings per main commit and host
 third_party/moby/      Moby's check-config.sh, run by every test script
 
 Inside each distro directory:

@@ -207,7 +207,11 @@ run_provider() {
   fi
   if [[ -n $interrupted ]]; then result=interrupted
   elif [[ $status == 0 ]]; then result=pass
-  else result=fail failure=$(in_log 's/^FAIL: //p' "$log")
+  else
+    result=fail failure=$(in_log 's/^FAIL: //p' "$log")
+    if [[ -z $failure && $target == test ]] && ! grep -q '^vagrant up took ' "$log"; then
+      failure="vagrant up did not finish"
+    fi
   fi
   if [[ $target == test ]]; then
     docker=$DOCKER_TEST vagrant_provider=$provider
