@@ -114,13 +114,16 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   cat /etc/hako-release
   # NetworkManager brings the NIC up on its own: no profile files.
   nmcli -t -f NAME,DEVICE,TYPE connection show --active
   test -z "$(sudo ls /etc/NetworkManager/system-connections)"
-  test "$(getenforce)" = Enforcing && echo "SELinux: enforcing"
-  test "$(rpm -q kernel-core | wc -l)" -eq 1 && echo "one kernel: $(rpm -q kernel-core)"
+  test "$(getenforce)" = Enforcing
+  echo "SELinux: enforcing"
+  test "$(rpm -q kernel-core | wc -l)" -eq 1
+  echo "one kernel: $(rpm -q kernel-core)"
   state=$(systemctl is-system-running --wait || true)
   echo "system state: $state"
   if [ "$state" != running ]; then systemctl --failed --no-pager; exit 1; fi

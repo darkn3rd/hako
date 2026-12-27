@@ -125,13 +125,15 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   cat /etc/hako-release
   grep "^PRETTY_NAME=" /etc/os-release
   grep -q "^NAME=.*EndeavourOS" /etc/os-release
   grep -q "^\[endeavouros\]" /etc/pacman.conf
   pacman -Q eos-hooks eos-update yay
-  sudo test -f /etc/pacman.d/gnupg/trustdb.gpg && echo "pacman keyring: initialized"
+  sudo test -f /etc/pacman.d/gnupg/trustdb.gpg
+  echo "pacman keyring: initialized"
   networkctl list --no-pager
   test "$(ls /etc/systemd/network)" = 99-hako-ethernet.network
   state=$(systemctl is-system-running --wait || true)

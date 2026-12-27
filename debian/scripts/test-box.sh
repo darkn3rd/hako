@@ -103,15 +103,18 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   cat /etc/hako-release
   # systemd-networkd brings every NIC up from one file.
   networkctl list --no-pager
   test "$(ls /etc/systemd/network)" = 99-hako-ethernet.network
   test -z "$(ls /etc/netplan 2>/dev/null)"
-  test "$(cat /sys/module/apparmor/parameters/enabled)" = Y && echo "AppArmor: enabled"
+  test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
+  echo "AppArmor: enabled"
   n=$(dpkg-query -W -f "\${db:Status-Abbrev}\n" "linux-image-[0-9]*" | grep -c "^ii")
-  test "$n" -eq 1 && echo "one kernel: $(uname -r)"
+  test "$n" -eq 1
+  echo "one kernel: $(uname -r)"
   state=$(systemctl is-system-running --wait || true)
   echo "system state: $state"
   if [ "$state" != running ]; then systemctl --failed --no-pager; exit 1; fi

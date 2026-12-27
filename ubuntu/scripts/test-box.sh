@@ -116,7 +116,8 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(hostname)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   ls /etc/netplan; test "$(ls /etc/netplan | wc -l)" -eq 1
   state=$(systemctl is-system-running --wait || true)
   echo "system state: $state"

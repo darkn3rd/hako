@@ -93,12 +93,15 @@ echo "boot time (kernel to sshd): ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   freebsd-version -kru
   cat /etc/hako-release
-  test "$(sysrc -n ifconfig_DEFAULT)" = DHCP && echo "DHCP on every NIC"
+  test "$(sysrc -n ifconfig_DEFAULT)" = DHCP
+  echo "DHCP on every NIC"
   ifconfig -l
-  test -s /etc/hostid && echo "hostid: $(cat /etc/hostid)"
+  test -s /etc/hostid
+  echo "hostid: $(cat /etc/hostid)"
   service sshd status
   test -f /vagrant/Vagrantfile && echo "rsync shared folder: ok"'
 
