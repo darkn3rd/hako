@@ -117,11 +117,14 @@ cmd_host() {
   mkdir -p "$dir/hosts"
   if [[ -f $file ]]; then
     # An ID stands for one machine: don't let a second one take it over.
-    jq -e --argjson new "$hardware" '. == $new' < "$file" >/dev/null ||
+    # Values still null in the file (imported results) are filled in.
+    jq -e --argjson new "$hardware" 'with_entries(select(.value != null)) as $known
+      | $known | all(to_entries[]; $new[.key] == .value)' < "$file" >/dev/null ||
       die "$file describes other hardware; pick another ID, or edit the file if this machine changed"
-  else
+  fi
+  if [[ ! -f $file ]] || jq -e 'any(.[]; . == null)' < "$file" >/dev/null; then
     printf '%s\n' "$hardware" > "$file"
-    echo "wrote $file; commit it with the first results:"
+    echo "wrote $file; commit it with the results:"
   fi
   git config hako.host "$1"
   cat "$file"
@@ -349,7 +352,7 @@ cmd_show() {
     "| Host | Machine | CPU | Memory | OS | Tools |", "|---|---|---|---|---|---|",
     ([$files[] | .host as $id | .runs[] | {id: $id, os, tools}] | unique[]
      | $hosts[.id] as $m
-     | [.id, $m.machine // "", $m.cpu // "", "\($m.memory_gb) GB", .os,
+     | [.id, $m.machine // "", $m.cpu // "", (if $m.memory_gb then "\($m.memory_gb) GB" else "" end), .os,
         (.tools | to_entries | map("\(.key) \(.value)") | join(", "))]
      | "| " + (map(cell) | join(" | ")) + " |"),
     "",

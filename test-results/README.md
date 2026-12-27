@@ -25,7 +25,8 @@ public, so don't use the machine's network name. A form that sorts well is
 `<os>-<arch>-<model>`, with a number at the end when there are similar hosts:
 `macos-arm64-m1max-1` and `macos-arm64-m1max-2`.
 
-An ID can't be reused for a host with other hardware. Two identical hosts can't
+Values that are `null` in the file are filled in when the command runs on that
+host. An ID can't be reused for a host with other hardware. Two identical hosts can't
 be told apart that way, so give each its own number.
 
 ## Run and record
