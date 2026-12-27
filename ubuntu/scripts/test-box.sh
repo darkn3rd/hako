@@ -137,6 +137,7 @@ fi
 
 # A second boot must work too (no first-boot-only luck).
 vagrant reload
+if [[ $provider == hyperv ]]; then hyperv_wait_for_ssh; fi
 vagrant ssh -c 'systemctl is-system-running --wait && uptime'
 
 # Docker: every kernel feature Docker requires must be configured (Moby's

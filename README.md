@@ -388,6 +388,10 @@ vagrant up --provider=hyperv
   ```powershell
   Set-VMFirmware <vm> -FirstBootDevice (Get-VMHardDiskDrive <vm>)
   ```
+- **SSH can time out right after `vagrant reload`,** though the VM is up.
+  Vagrant tries the VM's last address while it still boots; when looking that
+  address up fails, Windows sends its traffic through the default route for a
+  while. Run the command again. `make test` and the fixtures wait for SSH.
 
 ## Testing
 

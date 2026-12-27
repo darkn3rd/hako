@@ -51,3 +51,19 @@ hyperv_guest_check='set -e
   echo "Hyper-V Generation 2: ok"
   systemctl is-active hv-kvp-daemon.service hypervkvpd.service | grep -qx active
   echo "Hyper-V KVP daemon: ok"'
+
+# hyperv_wait_for_ssh [SECONDS]: after vagrant reload, wait until SSH answers.
+# Vagrant tries the VM's last address while the VM still boots. When looking
+# that address up fails, Windows sends its traffic through the default route
+# for a while, so the next connection can time out though the VM is up.
+hyperv_wait_for_ssh() {
+  local limit=${1:-180} start=$SECONDS
+  until vagrant ssh -c true </dev/null >/dev/null 2>&1; do
+    if (( SECONDS - start >= limit )); then
+      echo "FAIL: no SSH $(( SECONDS - start ))s after vagrant reload" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  echo "SSH after reload: ok ($(( SECONDS - start ))s)"
+}

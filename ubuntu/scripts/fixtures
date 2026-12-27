@@ -259,6 +259,7 @@ run_fixture() {
   vagrant ssh -c "want=$want provider=$provider; $guest_script" || exit 1
   # The second boot must work too: UEFI boots from empty variables each time.
   vagrant reload || exit 1
+  if [[ $provider == hyperv ]]; then hyperv_wait_for_ssh || exit 1; fi
   vagrant ssh -c "want=$want provider=$provider; $guest_script" || exit 1
 }
 
