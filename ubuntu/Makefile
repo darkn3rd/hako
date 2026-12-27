@@ -3,7 +3,10 @@
 #
 #   make build                      # libvirt + virtualbox boxes into boxes/
 #   make build PROVIDERS=libvirt    # just one provider
+#   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
 #   make test                       # vagrant up each box from a local catalog
+#   make fixtures                   # example Vagrantfiles per provider and boot mode
+#   make fixtures-test              # boot each one that this machine can run
 #   make publish                    # GitHub release + update ../ubuntu-26.04.json
 #
 # VARIANT=docker works on hako/ubuntu-26.04-docker instead: the finished
@@ -55,10 +58,34 @@ ifndef QEMU_SHARE
 QEMU_SHARE := $(shell brew --prefix 2>/dev/null || echo /opt/homebrew)/share/qemu
 endif
 
+# Vagrant on Windows (make test PROVIDERS=hyperv) needs file:///C:/... URLs.
+FILE_URL := $(if $(findstring _NT,$(shell uname -s)),file:///$(shell cygpath -m "$(CURDIR)"),file://$(CURDIR))
+
+ifneq ($(filter hyperv,$(PROVIDERS)),)
+ifneq ($(ARCH),amd64)
+$(error the hyperv box is amd64 only, and boxes are never emulated: build it on an amd64 host)
+endif
+endif
+
 # Under Rosetta, an Apple Silicon Mac reports itself as x86_64, so the build
 # would pick amd64 and fail, since boxes are never emulated. Stop early instead.
 ifeq ($(shell sysctl -n sysctl.proc_translated 2>/dev/null),1)
 $(error make is running under Rosetta (x86_64) on Apple Silicon; run it from a native arm64 shell, for example: arch -arm64 make $(MAKECMDGOALS))
+endif
+
+# Only the fixtures use these three. The build is macOS only, but a box copied
+# into boxes/ can be checked on Linux too, where the UEFI firmware is packaged
+# apart from QEMU: pick the first pair found (Debian/Ubuntu, Arch, Fedora).
+# On a Mac both stay empty: the firmware is in QEMU_SHARE.
+HOST_OS     := $(shell uname -s)
+QEMU_BINARY := $(if $(filter arm64,$(ARCH)),qemu-system-aarch64,qemu-system-x86_64)
+ifneq ($(HOST_OS),Darwin)
+efi_pairs := /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd \
+             /usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd \
+             /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd
+efi_pair  := $(firstword $(foreach p,$(efi_pairs),$(if $(wildcard $(subst :, ,$(p))),$(p))))
+EFI_CODE  ?= $(word 1,$(subst :, ,$(efi_pair)))
+EFI_VARS  ?= $(word 2,$(subst :, ,$(efi_pair)))
 endif
 
 # The catalog lives at the repo root: GitHub Pages serves it from there.
@@ -68,6 +95,7 @@ TAG           := $(NAME)-v$(VERSION)
 RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
 LIBVIRT_IMAGE := output-libvirt/hako-$(BASE_NAME)-$(ARCH).qcow2
+HYPERV_IMAGE  := output-hyperv/hako-$(BASE_NAME)-$(ARCH)-hyperv.qcow2
 DOCKER_IMAGE  := output-docker/hako-$(BASE_NAME)-$(ARCH)-docker.qcow2
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
@@ -76,7 +104,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var os_name=$(OS) \
                -var os_version=$(OS_VERSION) -var arch=$(ARCH) \
                -var qemu_share_dir=$(QEMU_SHARE)
 
-.PHONY: all init build build-libvirt build-virtualbox build-vz build-docker-image test local-catalog catalog check-size publish clean
+.PHONY: all init build build-libvirt build-virtualbox build-hyperv build-vz build-docker-image test local-catalog catalog check-size publish clean
 
 all: build test
 
@@ -93,6 +121,23 @@ build-libvirt:
 build-virtualbox: $(LIBVIRT_IMAGE)
 	scripts/make-vbox-ovf.sh $(LIBVIRT_IMAGE) output-vbox-import $(ARCH)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) .
+
+ifeq ($(VARIANT),)
+# Hyper-V (amd64): boot a copy of the finished libvirt image under QEMU, add
+# the guest daemons and boot drivers, and package it with a VHDX. Built on
+# the same hosts as the libvirt box; make test PROVIDERS=hyperv needs Windows.
+# The image must be the one in this VERSION's libvirt box, so that it is not
+# packaged under another date.
+build-hyperv: $(LIBVIRT_IMAGE)
+	@../scripts/check-libvirt-image.sh $(LIBVIRT_IMAGE) $(call box_file,libvirt) $(VERSION)
+	cd packer && packer build -force -only=hako-hyperv.qemu.hyperv $(PACKER_VARS) \
+	  -var base_image=$(LIBVIRT_IMAGE) \
+	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
+	../scripts/make-hyperv-box.sh $(HYPERV_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
+else
+build-hyperv:
+	@echo "the hyperv box is only built without VARIANT" >&2; exit 1
+endif
 
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt VARIANT=
@@ -120,11 +165,42 @@ endif
 local-catalog:
 	rm -f $(LOCAL_CATALOG)
 	@$(foreach p,$(PROVIDERS),../scripts/catalog.sh $(LOCAL_CATALOG) $(BOX) $(VERSION) $(p) $(ARCH) \
-	  $(call box_file,$(p)) file://$(CURDIR)/$(call box_file,$(p)) &&) true
+	  $(call box_file,$(p)) $(FILE_URL)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
 	@$(foreach p,$(PROVIDERS),BOX=$(BOX) VARIANT=$(VARIANT) MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) scripts/test-box.sh $(p) \
-	  file://$(CURDIR)/$(LOCAL_CATALOG) $(VERSION) &&) true
+	  $(FILE_URL)/$(LOCAL_CATALOG) $(VERSION) &&) true
+
+# Integration tests, separate from make test (which checks the box itself):
+# generated example Vagrantfiles in fixtures/<provider>-<mode>/, one per way
+# of booting the box (see scripts/fixtures). FIXTURES= picks some by name.
+FIXTURES ?=
+
+.PHONY: fixtures fixtures-test fixtures-list fixtures-env
+
+ifeq ($(VARIANT),)
+fixtures: local-catalog
+	bash scripts/fixtures gen $(FIXTURES)
+
+fixtures-test: local-catalog
+	bash scripts/fixtures test $(FIXTURES)
+
+fixtures-list:
+	@bash scripts/fixtures list
+else
+fixtures fixtures-test fixtures-list:
+	@echo "the fixtures cover only the box without VARIANT" >&2; exit 1
+endif
+
+# The settings scripts/fixtures needs, as shell assignments.
+fixtures-env:
+	@printf "%s='%s'\n" \
+	  ARCH "$(ARCH)" VERSION "$(VERSION)" BOX "$(BOX)" NAME "$(NAME)" HOST_OS "$(HOST_OS)" \
+	  QEMU_BINARY "$(QEMU_BINARY)" QEMU_SHARE "$(QEMU_SHARE)" \
+	  EFI_CODE "$(EFI_CODE)" EFI_VARS "$(EFI_VARS)" LOCAL_CATALOG "$(LOCAL_CATALOG)" \
+	  LIBVIRT_BOX "$(call box_file,libvirt)" VIRTUALBOX_BOX "$(call box_file,virtualbox)" \
+	  HYPERV_BOX "$(call box_file,hyperv)" \
+	  PROVIDERS "$(strip $(PROVIDERS))"
 
 # Update the committed catalog with the release download URLs + checksums.
 catalog:
@@ -161,5 +237,6 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import output-docker boxes
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv output-docker boxes
 	rm -f packer-*.log build-*.out
+	rm -rf fixtures

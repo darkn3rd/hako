@@ -30,6 +30,10 @@ run = "make build"
 description = "Boot and check each box with Vagrant (make test)"
 run = "make test"
 
+[tasks.fixtures-test]
+description = "Boot and check the example Vagrantfiles (make fixtures-test)"
+run = "make fixtures-test"
+
 [tasks.all]
 description = "Build, then test (make all)"
 run = "make all"
