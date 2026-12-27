@@ -67,3 +67,70 @@ hyperv_wait_for_ssh() {
   done
   echo "SSH after reload: ok ($(( SECONDS - start ))s)"
 }
+
+# The hyperv-smb fixture: /vagrant as an SMB share of the fixture's directory.
+# Vagrant needs a Windows account for it. Without one it asks, which a test
+# can't answer, so name one in HAKO_SMB_USERNAME and HAKO_SMB_PASSWORD.
+
+# hyperv_smb_skip_reason: print why the SMB fixture can't run here and return
+# 0, or return 1 when it can.
+hyperv_smb_skip_reason() {
+  [[ -n ${HAKO_SMB_USERNAME:-} && -n ${HAKO_SMB_PASSWORD:-} ]] ||
+    { echo "set HAKO_SMB_USERNAME and HAKO_SMB_PASSWORD (a Windows account)"; return 0; }
+  # 544 is Administrators; it is listed only when the shell is elevated.
+  [[ " $(id -G) " == *" 544 "* ]] ||
+    { echo "sharing a folder needs an elevated shell"; return 0; }
+  return 1
+}
+
+# hyperv_smb_vagrant_config: the shared folder, for a test Vagrantfile. It
+# names the variables, so the password is never written to the file.
+hyperv_smb_vagrant_config() {
+  cat <<'EOF'
+  # The account is read from the environment; without it Vagrant asks.
+  config.vm.synced_folder ".", "/vagrant", type: "smb",
+    smb_username: ENV["HAKO_SMB_USERNAME"],
+    smb_password: ENV["HAKO_SMB_PASSWORD"]
+EOF
+}
+
+# hyperv_smb_shares: how many Windows shares the current directory has.
+hyperv_smb_shares() {
+  # shellcheck disable=SC2016  # expands in PowerShell
+  HAKO_SHARE_DIR=$(cygpath -w "$PWD") powershell.exe -NoProfile -NonInteractive -Command \
+    '$ErrorActionPreference = "Stop"; @(Get-SmbShare | Where-Object Path -eq $env:HAKO_SHARE_DIR).Count' \
+    </dev/null | tr -d '\r\n'
+}
+
+# hyperv_smb_check: with the VM up, check that /vagrant is an SMB mount of the
+# current directory and that each side reads what the other just wrote.
+hyperv_smb_check() {
+  local token=$$-$RANDOM-$RANDOM shares back
+  shares=$(hyperv_smb_shares) || return 1
+  [[ $shares == 1 ]] ||
+    { echo "FAIL: expected one Windows share of $PWD, found '$shares'" >&2; return 1; }
+  rm -f smb-from-guest.txt || return 1
+  printf '%s\n' "$token" > smb-from-windows.txt || return 1
+  # shellcheck disable=SC2016  # expands in the guest
+  vagrant ssh -c "token=$token; "'
+    fs=$(findmnt -n -o FSTYPE -M /vagrant)
+    [ "$fs" = cifs ] || { echo "FAIL: /vagrant is not an SMB mount (${fs:-not mounted})" >&2; exit 1; }
+    [ "$(cat /vagrant/smb-from-windows.txt)" = "$token" ] ||
+      { echo "FAIL: the guest does not see the file from Windows" >&2; exit 1; }
+    echo "guest-$token" > /vagrant/smb-from-guest.txt ||
+      { echo "FAIL: the guest cannot write to /vagrant" >&2; exit 1; }' || return 1
+  back=$(tr -d '\r\n' < smb-from-guest.txt) || return 1
+  [[ $back == "guest-$token" ]] ||
+    { echo "FAIL: Windows does not see the file from the guest" >&2; return 1; }
+  echo "SMB shared folder: ok"
+}
+
+# hyperv_smb_check_removed: destroy the VM and check that its share is gone.
+hyperv_smb_check_removed() {
+  local shares
+  vagrant destroy -f || return 1
+  shares=$(hyperv_smb_shares) || return 1
+  [[ $shares == 0 ]] ||
+    { echo "FAIL: vagrant destroy left a Windows share of $PWD" >&2; return 1; }
+  echo "SMB share removed: ok"
+}

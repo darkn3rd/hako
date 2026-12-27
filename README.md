@@ -377,9 +377,10 @@ vagrant up --provider=hyperv
   use an external switch (`New-VMSwitch`) on a network with DHCP. With one
   switch Vagrant uses it; with several it asks, unless `bridge:` names one.
 - **Shared folders** are SMB mounts, and Vagrant asks for your Windows user
-  name and password. The box has `cifs-utils` for them, but mounting one
-  hasn't been tested yet, so the example turns the default one off; remove
-  that line to try it.
+  name and password. The box has `cifs-utils` for them. The example turns the
+  default one off; remove that line to use it. The
+  [`hyperv-smb` fixture](#the-smb-shared-folder-fixture) tests it, and lists
+  what sharing a folder changes in Windows.
 - **Network boot is tried first.** Vagrant creates the VM before it attaches
   the disk, so Hyper-V puts the network adapter ahead of the disk, and each
   start waits for network boot to give up. A box can't change that. To fix it
@@ -470,6 +471,7 @@ their cloud images.
 | `virtualbox-bios` | VirtualBox      | BIOS      | amd64; VirtualBox                      |
 | `virtualbox-uefi` | VirtualBox      | UEFI      | VirtualBox                             |
 | `hyperv-uefi`     | Hyper-V         | UEFI      | amd64; Windows with Hyper-V, `PROVIDERS=hyperv` |
+| `hyperv-smb`      | Hyper-V         | UEFI      | the above, plus a Windows account ([below](#the-smb-shared-folder-fixture)) |
 
 ```bash
 cd rockylinux               # the distro directory
@@ -506,6 +508,50 @@ make fixtures-test FIXTURES="virtualbox-uefi"   # only some
 - On Linux the libvirt fixtures need the `libvirt` group in your session
   (log in again after joining it, or `sg libvirt -c 'make fixtures-test'`);
   without it they are skipped.
+
+#### The SMB shared folder fixture
+
+`hyperv-smb` is `hyperv-uefi` with `/vagrant` turned on. It checks that
+`/vagrant` is an SMB mount, that Windows and the guest each read a file the
+other wrote, before and after `vagrant reload`, and that `vagrant destroy`
+removes the Windows share. Vagrant on Windows has no NFS, so there is no NFS
+fixture for Hyper-V.
+
+It needs an elevated shell and a Windows account that can write to the
+fixture's directory. Your own account works, but Vagrant sends its password
+to the guest; to avoid that, make a throwaway one. In an elevated PowerShell,
+from the distro directory, after
+`make fixtures PROVIDERS=hyperv FIXTURES=hyperv-smb`:
+
+```powershell
+New-LocalUser hako-smb -Password (Read-Host -AsSecureString "Password")
+icacls fixtures\hyperv-smb /grant "hako-smb:(OI)(CI)M"
+```
+
+Then, in MSYS2:
+
+```bash
+export HAKO_SMB_USERNAME=hako-smb
+read -rs HAKO_SMB_PASSWORD && export HAKO_SMB_PASSWORD
+make fixtures-test PROVIDERS=hyperv FIXTURES=hyperv-smb
+```
+
+Without the two variables the fixture is skipped. The generated Vagrantfile
+names them and never holds the password. Remove the account when you are done
+(`Remove-LocalUser hako-smb`).
+
+**Sharing a folder can change Windows itself.** On Windows Server 2025, the
+first share turned on the "File and Printer Sharing (Restrictive)" firewall
+rules for the current network profile, on every network adapter, and
+installed the File Server role, which adds the "File Server Remote
+Management" rules for all profiles. Removing the share left all of it. This
+is Windows' doing, for any Vagrant SMB folder: check it afterwards.
+
+If mounting times out, check that TCP port 445 is open to the VM;
+"Permission denied" means the account or its password was refused.
+
+Status (`hyperv-smb`): passes on Windows Server 2025 for all five distros
+(2026-12-26), with the Administrator account.
 
 Status (Gentoo): on an x86 Linux host all four pass (2026-11-24). On an
 Intel Mac `qemu-bios` and `qemu-uefi` passed before the GRUB text-terminal
