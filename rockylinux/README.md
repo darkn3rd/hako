@@ -19,14 +19,48 @@ you build and test on Rocky should carry over to RHEL.
 | macOS, Intel | amd64 | vagrant-qemu | BIOS, UEFI | passes | `qemu-bios`, `qemu-uefi` pass |
 | macOS, Intel | amd64 | VirtualBox | BIOS, UEFI | passes | `virtualbox-bios`, `virtualbox-uefi` pass |
 | Linux | amd64, arm64 | vagrant-libvirt | — | not tested | not tested |
+| Windows Server 2025 | amd64 | Hyper-V | UEFI | passes, boot 13.2 s | `hyperv-uefi`, `hyperv-smb` pass |
 
 `make test` includes Docker and fails a boot slower than 15 s (`MAX_BOOT`).
 The arm64 results are from an M1 Max with VirtualBox 7.2.22 and QEMU 11.1.3,
 at commit b09cada (2026-12-08). The amd64 results are from an Intel Core
 i5-1038NG7 with VirtualBox 7.2.22, during the testing for
 [PR 8](https://github.com/darkn3rd/hako/pull/8), which records no boot times.
+The Hyper-V results are from Windows Server 2025 on a Core i5-7300U with
+Vagrant 2.4.9 (2026-12-26).
+
+## Hyper-V
+
+`make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
+libvirt image; [the root README](../README.md#hyper-v) describes how it is
+built and used. Particular to Rocky Linux:
+
+- **The Windows host needs a Haswell or newer CPU** (AVX2): Rocky 10's amd64
+  build is x86-64-v3, and Hyper-V runs the guest on the host's own CPU.
+- **The guest daemons need no `systemctl enable`.** `hypervkvpd` and
+  `hypervvssd` have no `[Install]` section: udev rules start them when
+  Hyper-V's devices appear. So they don't run in the build VM, and only a test
+  on Hyper-V shows that they work.
+- **The initramfs is built by dracut.** `../scripts/hyperv-guest.sh` lists the
+  Hyper-V drivers in `/etc/dracut.conf.d/90-hako-hyperv.conf`, so kernel
+  updates keep them.
 
 ## Challenges
+
+### Boot time is close to the limit on Hyper-V
+
+**Symptom.** Every other check passes, but `make test PROVIDERS=hyperv` ends
+with:
+
+```
+FAIL: boot took 16.7s, over 15s
+```
+
+**Cause.** The host was also building other boxes. On an idle host the same
+box boots in 13.2 to 13.4 s, which leaves little room under the 15 s limit.
+
+**Fix.** Test one box at a time on an idle host. `MAX_BOOT=30` allows for a
+slower one.
 
 ### QEMU crashes when Packer connects over VNC on an Intel Mac
 

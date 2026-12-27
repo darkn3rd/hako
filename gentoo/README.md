@@ -325,6 +325,34 @@ built and used. Three things are particular to Gentoo:
   (`/etc/portage/package.use/hako-hyperv`). Those flags are on by default and
   need Samba, which would be compiled, and Kerberos; mounting shares doesn't.
 
+Tested on Windows Server 2025 (Core i5-7300U, Vagrant 2.4.9), with boxes built
+on Linux and on an Intel Mac: `make test` passes, with a boot of about 8 s on
+an idle host. The `hyperv-uefi` and `hyperv-smb` fixtures pass with the
+Linux-built box (2026-12-26).
+
+### Hyper-V challenges
+
+- **Installing `cifs-utils` compiled all of Samba.** Its `acl` flag needs
+  Samba, and Gentoo's binhost has none for this profile. Turning off `acl`
+  and `ads` avoids it. The setting stays in the box, or the next `cifs-utils`
+  update there would compile Samba.
+- **Build tools stayed in the box.** Building `cifs-utils` also installs what
+  its man pages need (docutils and its dependencies). `scripts/hyperv.sh`
+  compares the installed packages before and after, and removes the new ones
+  that nothing needs any more. It skips that when the list is empty, because
+  `emerge --depclean` without a package name cleans the whole system.
+- **Secure Boot has to be off.** Gentoo's boot loader and kernel aren't
+  signed. All the Hyper-V boxes share one VM configuration, so it is off in
+  the other four too.
+- **SSH stalled after `vagrant reload`,** for about 45 s, though the VM was up,
+  and `make test` failed on it. It looked like a fault in this box, since it
+  happened here most often, but it is Windows routing: Vagrant tries the VM's
+  last address while the VM still boots. When looking that address up fails,
+  Windows sends its traffic through the default route for a while, so
+  connections time out. It could be reproduced with an address that no VM was
+  using, and Debian's box hit it once in eight reloads. The tests now wait up
+  to 3 minutes for SSH after a reload. By hand, run the command again.
+
 ## VirtualBox
 
 `make build` also makes a VirtualBox box: always on a Mac, and on Linux when

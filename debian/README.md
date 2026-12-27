@@ -30,6 +30,28 @@ resolution reaffirmed systemd as the default and supported work on alternatives.
 [2014 vote](https://www.debian.org/vote/2014/vote_003) ·
 [2019 resolution](https://www.debian.org/vote/2019/vote_002.en.html)
 
+## Hyper-V
+
+`make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
+libvirt image; [the root README](../README.md#hyper-v) describes how it is
+built and used. Debian needed the least work of the five distros with one:
+
+- **One package has the guest daemons.** `hyperv-daemons` isn't tied to a
+  kernel version, unlike Ubuntu's. `scripts/hyperv.sh` installs it and
+  enables `hv-kvp-daemon.service`, which tells Hyper-V the VM's address.
+- **The initramfs is built by `initramfs-tools`,** not dracut as in the other
+  four. `../scripts/hyperv-guest.sh` lists the Hyper-V drivers in
+  `/etc/initramfs-tools/modules`, so kernel updates keep them.
+
+Tested on Windows Server 2025 (Core i5-7300U, Vagrant 2.4.9), with boxes built
+on Linux and on an Intel Mac: `make test` passes, with a boot of about 7 s on
+an idle host. The `hyperv-uefi` and `hyperv-smb` fixtures pass with the
+Linux-built box (2026-12-26).
+
+SSH stalled after `vagrant reload` in one of eight tries. That is Windows
+routing, not the box; Gentoo's README has
+[the details](../gentoo/README.md#hyper-v-challenges).
+
 ## Challenges
 
 ### The cloud image reboots in GRUB under vagrant-qemu with BIOS
