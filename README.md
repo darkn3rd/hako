@@ -344,6 +344,12 @@ another date.
    adds the VM configuration, a small XML file that Vagrant turns into a new
    VM.
 
+What was particular to each distro, and the problems met, are in its README:
+[Ubuntu](ubuntu/README.md#hyper-v), [Debian](debian/README.md#hyper-v),
+[Rocky Linux](rockylinux/README.md#hyper-v),
+[AlmaLinux](almalinux/README.md#hyper-v) and
+[Gentoo](gentoo/README.md#hyper-v).
+
 The VM is **Generation 2** (UEFI), with 2 CPUs and 2 GB of memory (not
 dynamic), and Secure Boot is off, because Gentoo's boot loader and kernel
 aren't signed. For the other four you can try it with Microsoft's certificate

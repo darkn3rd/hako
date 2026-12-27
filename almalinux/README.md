@@ -17,6 +17,7 @@ and publish it from this directory; see the
 | macOS, Intel | amd64 | vagrant-qemu | BIOS, UEFI | passes | `qemu-bios`, `qemu-uefi` pass |
 | macOS, Intel | amd64 | VirtualBox | BIOS, UEFI | passes; may need `MAX_BOOT=30` (see below) | `virtualbox-bios`, `virtualbox-uefi` pass |
 | Linux | amd64, arm64 | vagrant-libvirt | — | not tested | not tested |
+| Windows Server 2025 | amd64 | Hyper-V | UEFI | passes, boot 12.7 s; may need `MAX_BOOT=30` (see below) | `hyperv-uefi`, `hyperv-smb` pass |
 
 `make test` includes Docker and fails a boot slower than 15 s (`MAX_BOOT`).
 The arm64 results are from an M1 Max with VirtualBox 7.2.22 and QEMU 11.1.3,
@@ -27,6 +28,24 @@ i5-1038NG7 with VirtualBox 7.2.22, during the testing for
 On the Intel Mac, AlmaLinux on VirtualBox boots close to the 15 s limit (14.7 s,
 15.1 s and 26.1 s in three runs), so `make test` can fail on boot time alone;
 `MAX_BOOT=30` allows for it.
+
+The Hyper-V results are from a Core i5-7300U with Vagrant 2.4.9 (2026-12-26).
+There, too, the boot is close to the limit: 12.7 to 13.0 s in `make test` on an
+idle host, but about 20 s in the fixtures, which have no limit, on a busy one.
+Test one box at a time, or pass `MAX_BOOT=30`.
+
+## Hyper-V
+
+`make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
+libvirt image; [the root README](../README.md#hyper-v) describes how it is
+built and used. Everything in
+[Rocky Linux's Hyper-V notes](../rockylinux/README.md#hyper-v) applies here:
+the guest daemons that udev starts, the drivers listed for dracut, and the
+Haswell or newer CPU on the Windows host. For an older CPU,
+`make build X86_LEVEL=v2` builds the libvirt image from AlmaLinux's x86-64-v2
+image; a Hyper-V box made from it hasn't been tested.
+
+Nothing went wrong that was particular to AlmaLinux.
 
 ## Challenges
 

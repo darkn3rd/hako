@@ -116,7 +116,8 @@ echo "boot time: ${seconds}s (limit ${max_boot}s)"
 
 vagrant ssh -c 'set -e
   echo "hostname: $(uname -n)  kernel: $(uname -r)"
-  sudo -n true && echo "passwordless sudo: ok"
+  sudo -n true
+  echo "passwordless sudo: ok"
   ls /etc/systemd/network; test "$(ls /etc/systemd/network/*.network | wc -l)" -eq 1
   # The keyring is created on first boot (hako-pacman-init.service): this
   # VM'"'"'s own master key plus the Arch Linux packager keys.

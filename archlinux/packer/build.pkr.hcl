@@ -31,9 +31,11 @@ build {
   # Boot the upgraded kernel: Arch replaces the kernel in place (no old
   # kernels to purge), but until a reboot the running kernel has no modules
   # on disk. The reboot also proves the upgraded image still boots.
+  # AccuracySec is set because a systemd timer may otherwise fire up to a
+  # minute late, after the pause, and cut off the next script.
   provisioner "shell" {
     only              = ["qemu.libvirt"]
-    inline            = ["sudo systemd-run --on-active=3 systemctl reboot"]
+    inline            = ["sudo systemd-run --on-active=3 --timer-property=AccuracySec=1s systemctl reboot"]
     expect_disconnect = true
     pause_after       = "45s"
   }
