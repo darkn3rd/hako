@@ -5,4 +5,4 @@ DISTRO=archlinux
 BOX=hako/archlinux
 SUPPORTED="macos/amd64 linux/amd64"
 VIRTUALBOX=optional
-EXTRA_TOOLS=""
+EXTRA_TOOLS="curl"

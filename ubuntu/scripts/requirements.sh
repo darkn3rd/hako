@@ -5,6 +5,6 @@ DISTRO=ubuntu
 BOX=hako/ubuntu-26.04
 SUPPORTED="macos/arm64 macos/amd64"
 VIRTUALBOX=required
-EXTRA_TOOLS=""
+EXTRA_TOOLS="curl"
 VZ=optional
 HYPERV=optional

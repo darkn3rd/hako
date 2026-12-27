@@ -140,8 +140,9 @@ build-installer:
 	@if [ -n "$(HELPER_IMAGE_URL)" ]; then set -- "$(HELPER_IMAGE_URL)" "$(HELPER_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/helper-image.sh 13 $(ARCH)) || exit 1; fi; \
 	echo "helper image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	cd packer && packer build -force -only=install.qemu.installer $(PACKER_VARS) \
-	  -var helper_image_url="$$1" -var helper_image_checksum="$$2" .
+	  -var helper_image_url="$$file" -var helper_image_checksum="$$2" .
 
 # Step 2: boot the installed disk, check and clean it up: the libvirt box.
 build-libvirt: build-installer

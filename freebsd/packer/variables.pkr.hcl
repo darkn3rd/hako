@@ -20,11 +20,11 @@ variable "arch" {
   }
 }
 
-# The Makefile downloads the release's VM image, checks it and unpacks it
-# (scripts/cloud-image.sh), then passes the local file.
+# The Makefile downloads the release's VM image and checks it
+# (../scripts/fetch-source.sh), unpacks it, then passes the local file.
 variable "cloud_image_url" {
   type        = string
-  description = "Unpacked FreeBSD VM image (file:// URL of FreeBSD-15.1-RELEASE-<arch>-BASIC-CLOUDINIT-ufs.qcow2)."
+  description = "Unpacked FreeBSD VM image (path or URL of FreeBSD-15.1-RELEASE-<arch>-BASIC-CLOUDINIT-ufs.qcow2)."
 }
 
 variable "cloud_image_checksum" {

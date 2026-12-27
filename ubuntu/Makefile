@@ -88,6 +88,11 @@ EFI_CODE  ?= $(word 1,$(subst :, ,$(efi_pair)))
 EFI_VARS  ?= $(word 2,$(subst :, ,$(efi_pair)))
 endif
 
+# The image's current checksum is looked up at build time
+# (scripts/cloud-image.sh). Set both to use another image.
+CLOUD_IMAGE_URL      ?=
+CLOUD_IMAGE_CHECKSUM ?=
+
 # The catalog lives at the repo root: GitHub Pages serves it from there.
 CATALOG       := ../$(NAME).json
 LOCAL_CATALOG := boxes/$(NAME).local.json
@@ -114,7 +119,12 @@ init:
 build: init $(addprefix build-,$(PROVIDERS))
 
 build-libvirt:
-	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) .
+	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
+	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
+	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
+	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
+	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var cloud_image_file="$$file" .
 
 # Reuses the finished libvirt image (see README): convert it to a VMDK in a
 # VirtualBox OVF, then let Packer add the VirtualBox Guest Additions.
