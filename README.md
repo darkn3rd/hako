@@ -9,7 +9,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published), `wsl2` (new, not yet published) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
@@ -21,7 +21,8 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 
 `hyperv` is Vagrant's built-in Hyper-V provider on Windows; see
-[Hyper-V](#hyper-v).
+[Hyper-V](#hyper-v). `wsl2` is for WSL2 on Windows, Home included; see
+[WSL2](#wsl2).
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -400,6 +401,69 @@ vagrant up --provider=hyperv
   address up fails, Windows sends its traffic through the default route for a
   while. Run the command again. `make test` and the fixtures wait for SSH.
 
+### WSL2
+
+```bash
+make build PROVIDERS=wsl2        # on Windows with WSL2, or on Linux
+```
+
+Only distributions that Microsoft's own list (`wsl --list --online`) doesn't
+have get a WSL2 box. So far that is Gentoo; what is particular to it is in
+[gentoo/README.md](gentoo/README.md#wsl2).
+
+WSL2 runs on the same hypervisor as Hyper-V, but its images are not Hyper-V
+images. WSL starts one VM of its own with Microsoft's kernel, and every
+distro runs in it. A distro is only a root filesystem: no kernel, boot
+loader, disk or network configuration. So this box isn't made from the
+libvirt image, and building it needs no Packer, QEMU or hardware
+virtualization:
+
+1. The Makefile downloads the distribution's root filesystem tarball and
+   checks its sha256.
+2. `../scripts/wsl2-rootfs.sh` unpacks it in a temporary directory, runs the
+   distro's `scripts/wsl2.sh` in a chroot as root, and packs the result as a
+   `.wsl` file, which is a gzipped tar. On Linux it uses `sudo`. On Windows
+   (MSYS2 or Git Bash) it runs in the default WSL distro, or the one named in
+   `WSL_BUILD_DISTRO`, and installs nothing there.
+3. `../scripts/make-wsl2-box.sh` packs that as a Vagrant box.
+
+`PROVIDERS=wsl2 mise run doctor` checks a machine for this.
+
+**Box format.** An uncompressed tar with three files:
+
+| File | Contents |
+|---|---|
+| `metadata.json` | `{"provider": "wsl2", "architecture": "amd64"}` |
+| `box.wsl` | the image, for `wsl --import` or `wsl --install --from-file` |
+| `Vagrantfile` | the Vagrantfile that every hako box has |
+
+What a provider can count on in the image:
+
+- The default user is `vagrant` (uid 1000), with passwordless sudo and the
+  insecure public keys of Vagrant. It has no password.
+- systemd is on, and `systemctl is-system-running --wait` returns once the
+  distro has started. It says `running`, or `degraded` when another distro
+  with systemd is already running: all WSL2 distros share one cgroup tree, and
+  `user@<uid>.service` then fails with "Device or resource busy". Every distro
+  has this, Microsoft's Ubuntu included; only systemd user sessions are
+  missing.
+- sshd is installed but **not started**. All WSL2 distros share one network,
+  so only one can listen on port 22. To use SSH, write a `Port` to a file in
+  `/etc/ssh/sshd_config.d/` and start `sshd.service`; Windows reaches it on
+  `127.0.0.1`. Host keys are made on the first start of each distro.
+
+**Using it.** Vagrant needs the
+[vagrant-wsl2](https://github.com/darkn3rd/vagrant-wsl2) plugin, which is
+still being written. The image also works without Vagrant (WSL 2.4.4 or
+later), from `output-wsl2/` after a build:
+
+```powershell
+wsl --install --from-file hako-gentoo-amd64.wsl
+```
+
+That adds a distro named `hako-gentoo`. `wsl --unregister hako-gentoo`
+deletes it and everything in it.
+
 ## Testing
 
 ```bash
@@ -437,6 +501,12 @@ old build in the cache. All Vagrant commands run from a scratch directory,
 because Vagrant loads the first Vagrantfile it finds walking up from the
 current directory, and an unrelated one in a parent of the repository would
 break the run.
+
+The WSL2 box can only be tested on Windows too, in an MSYS2 or Git Bash shell,
+which doesn't have to be elevated: `make test PROVIDERS=wsl2`. Until
+vagrant-wsl2 exists, `scripts/test-wsl2.sh` calls `wsl.exe` itself. It imports
+the box as a distro named `hako-test-gentoo-<number>`, checks it and removes
+it, and leaves other distros alone.
 
 The Hyper-V box can only be tested on Windows. Copy it into the distro's
 `boxes/` there, and run `make test` from an elevated MSYS2 or Git Bash shell
@@ -1194,7 +1264,8 @@ scripts/               shared by every distro: catalog.sh and release-notes.sh
                        install-deps-lib.sh (each distro's scripts/doctor and
                        scripts/install-deps), and the Hyper-V box's
                        hyperv-guest.sh, make-hyperv-box.sh and
-                       hyperv-test-lib.sh
+                       hyperv-test-lib.sh, and the WSL2 box's
+                       wsl2-rootfs.sh and make-wsl2-box.sh
 third_party/moby/      Moby's check-config.sh, run by every test script
 
 Inside each distro directory:
@@ -1238,7 +1309,8 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    (free for public boxes), with provider URLs pointing at the GitHub
    release assets, so `config.vm.box = "hako/ubuntu-26.04"` works without
    `box_url`.
-5. **Later providers:** `parallels`, `vmware_desktop`, `utm`.
+5. **WSL2: publish the Gentoo box**, once the vagrant-wsl2 plugin can use it.
+6. **Later providers:** `parallels`, `vmware_desktop`, `utm`.
 
 ## License
 

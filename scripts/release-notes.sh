@@ -18,7 +18,7 @@ printf '| Architecture | Providers |\n|---|---|\n'
 # Box files are named <name>-<version>-<provider>-<arch>.box; print one row
 # per architecture with its providers.
 gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' |
-  sed -n 's/.*-\([a-z]*\)-\([a-z0-9]*\)\.box$/\2 \1/p' |
+  sed -n 's/.*-\([a-z][a-z0-9]*\)-\([a-z0-9]*\)\.box$/\2 \1/p' |
   LC_ALL=C sort |
   LC_ALL=C awk '
     $1 != arch { if (arch != "") print "| " arch " | " list " |"; arch = $1; list = $2; next }
