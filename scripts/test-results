@@ -97,8 +97,8 @@ hardware_json() {
   if [[ $(host_arch) == amd64 ]]; then
     family=$(cpu_field family) model=$(cpu_field model) stepping=$(cpu_field stepping)
   fi
-  # The features get Linux's names on every OS. Only those that matter to
-  # building and running boxes are kept (see test-results/README.md).
+  # The features get Linux's names on every OS. Only a few are kept: those
+  # that decide whether a box runs, or affect its speed. level sums up the rest.
   # The system reports a little less memory than is installed: round up.
   jq -n --arg arch "$(host_arch)" --arg machine "$machine" --arg cpu "$cpu" --arg count "$count" \
     --arg cores "$cores" --arg threads "$threads" --arg memory "$memory" \
@@ -108,16 +108,13 @@ hardware_json() {
     def linux_name:
       ascii_downcase
       | {"pni": "sse3", "sse4.1": "sse4_1", "sse4.2": "sse4_2", "avx1.0": "avx", "abm": "lzcnt",
-         "sha": "sha_ni", "lahf": "lahf_lm", "pclmuldq": "pclmulqdq",
-         "advsimd": "asimd", "armv8_crc32": "crc32", "feat_crc32": "crc32", "feat_aes": "aes",
-         "feat_pmull": "pmull", "feat_sha256": "sha2", "feat_sha512": "sha512", "feat_lse": "atomics",
-         "feat_dotprod": "asimddp", "feat_bf16": "bf16", "feat_i8mm": "i8mm",
-         "feat_sme": "sme", "feat_sme2": "sme2"}[.] // sub("^avx512_"; "avx512");
+         "sha": "sha_ni", "lahf": "lahf_lm", "advsimd": "asimd", "feat_aes": "aes",
+         "feat_sha256": "sha2", "feat_lse": "atomics"}[.] // .;
     ($words | [scan("[^ ]+") | linux_name] | unique) as $all
     | def has_all($names): ($names - $all) == [];
       (if $arch == "amd64"
-       then ["sse4_2", "popcnt", "aes", "pclmulqdq", "sha_ni", "avx", "f16c", "fma", "avx2", "bmi1", "bmi2", "movbe", "avx_vnni"]
-       else ["asimd", "crc32", "atomics", "aes", "pmull", "sha2", "sha512", "asimddp", "bf16", "i8mm", "sve", "sve2", "sme", "sme2"]
+       then ["aes", "sha_ni", "avx", "avx2", "avx512f", "avx512vl"]
+       else ["aes", "sha2", "atomics", "asimd", "sve"]
        end) as $kept
     | { arch: $arch, machine: ($machine | text), memory_gb: ($memory | num | if . then . / 1048576 | ceil else . end),
         processors: [
@@ -132,7 +129,7 @@ hardware_json() {
                    else "x86-64-v4" end) }
              else {} end)
           + { features: (if $all == [] then null
-                else ($kept - ($kept - $all)) + [$all[] | select(test("^(avx512|amx)"))] end) }
+                else $kept - ($kept - $all) end) }
         ] }'
 }
 

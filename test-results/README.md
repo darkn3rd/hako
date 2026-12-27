@@ -72,17 +72,17 @@ scripts/test-results hosts   # every host side by side
 
 ### What the features are
 
+Only a few are listed: those that decide whether a box runs, or that affect its
+speed.
+
 | Feature | What it does | Why it matters here |
 |---|---|---|
-| SSE4.2, POPCNT | 128-bit vector and bit-counting instructions | part of x86-64-v2 |
-| AVX | 256-bit vector instructions (floating point) | part of x86-64-v3 |
-| AVX2, FMA, BMI1, BMI2, F16C, MOVBE | 256-bit integer vectors, and other instructions that came with Haswell | part of x86-64-v3, which Rocky Linux 10 and the default AlmaLinux 10 image need |
-| AVX-512 (`avx512f` and others) | 512-bit vectors, in separate parts: a processor can have some and not others | part of x86-64-v4. No box needs it, but a guest kernel uses it when it sees it |
-| AVX-VNNI | AI instructions on 256-bit vectors | not needed. It isn't AVX-512, despite the similar name of `avx512vnni` |
-| AES, PCLMULQDQ, SHA | encryption and checksums | speed only |
-| `asimd` (NEON), `atomics`, `sve` and others | the arm64 counterparts; Arm has no AVX | not known to have affected a box |
+| `avx`, `avx2` | work on 256 bits at a time | **decisive:** Rocky Linux 10 and the default AlmaLinux 10 image need AVX2 |
+| `avx512f`, `avx512vl` | work on 512 bits at a time (`f`), and the same instructions on shorter vectors (`vl`) | **decisive on an Intel Mac:** the guest kernel crashed on them (see below). No box needs them |
+| `aes`, `sha_ni` (`sha2` on arm64) | encryption and checksums in hardware | speed: SSH, downloads, checking boxes |
+| `atomics`, `asimd`, `sve` | arm64 only: faster locking, 128-bit vectors (NEON) and longer vectors | speed |
 
-`level` sums up the x86 features. Each level includes the ones before it:
+`level` sums up the x86 features, including those not listed. Each level includes the ones before it:
 
 | Level | Adds | Typical processors |
 |---|---|---|
@@ -131,7 +131,7 @@ JSON, because the box catalogs use it too, and `jq` is already needed for
 | `cores`, `threads` | of each processor |
 | `family`, `model_number`, `stepping` | x86 only: tell apart processors sold under one name |
 | `level` | x86 only: the x86-64 level |
-| `features` | the enabled features, by the names Linux uses. Only those that can matter to a box are listed |
+| `features` | the enabled ones of a short list, by the names Linux uses |
 
 A results file holds:
 
