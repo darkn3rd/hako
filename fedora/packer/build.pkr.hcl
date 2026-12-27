@@ -28,12 +28,13 @@ build {
   }
 
   # Boot the upgraded kernel so the old one can be removed. The reboot is
-  # scheduled a few seconds out and Packer pauses past it. sshd stops right
-  # away (this session survives it), so however long the shutdown takes,
-  # Packer can only reconnect to the new boot, never to the old one.
+  # scheduled a few seconds out and Packer pauses past it. AccuracySec is set
+  # because a systemd timer may otherwise fire up to a minute late, after the
+  # pause, and Packer runs the next script on the old boot over its still-open
+  # connection. sshd stops right away so no new connection reaches that boot.
   provisioner "shell" {
     only              = ["qemu.libvirt"]
-    inline            = ["sudo systemd-run --on-active=3 systemctl reboot", "sudo systemctl stop sshd.service"]
+    inline            = ["sudo systemd-run --on-active=3 --timer-property=AccuracySec=1s systemctl reboot", "sudo systemctl stop sshd.service"]
     expect_disconnect = true
     pause_after       = "45s"
   }
