@@ -1,0 +1,8 @@
+{
+  "arch": "amd64",
+  "machine": "CORSAIR ONE i600",
+  "cpu": "Intel(R) Core(TM) Ultra 9 285K",
+  "cores": 24,
+  "threads": 24,
+  "memory_gb": 64
+}

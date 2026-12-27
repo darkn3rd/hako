@@ -1,0 +1,4 @@
+# scripts/test-results: the full output of each run, and its working files
+logs/
+.lock/
+*.tmp
