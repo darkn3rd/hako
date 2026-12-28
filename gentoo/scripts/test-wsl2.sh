@@ -113,7 +113,13 @@ guest vagrant "version=$version"'
   for try in $(seq 1 10); do
     out=$(/mnt/c/Windows/System32/cmd.exe /c ver 2>&1) && break || sleep 1
   done
-  grep -q "Microsoft Windows" <<<"$out" || { echo "FAIL: cmd.exe: $out" >&2; exit 1; }
+  grep -q "Microsoft Windows" <<<"$out" || {
+    # The cause of that is not known: show if the handler is still registered.
+    { echo "FAIL: cmd.exe: $out"
+      grep -H "" /proc/sys/fs/binfmt_misc/status /proc/sys/fs/binfmt_misc/WSLInterop* || true
+      sudo -n journalctl -b -u systemd-binfmt.service --no-pager || true; } >&2
+    exit 1
+  }
   echo "Windows drives and programs: ok"
   getent hosts gentoo.org; echo "DNS: ok"
   locale 2>&1 | { ! grep -i "cannot set"; }
