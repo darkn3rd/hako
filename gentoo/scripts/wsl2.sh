@@ -13,7 +13,9 @@ if ! grep -q getbinpkg /etc/portage/make.conf; then
     >> /etc/portage/make.conf
 fi
 
-# sudo is not in a stage3. The ebuild repository is deleted again below.
+# sudo is not in a stage3. The ebuild repository is deleted again below, and so
+# is Portage's keyring, which getuto makes here with a private key of its own.
+rm -rf /etc/portage/gnupg
 emerge-webrsync --quiet
 emerge --quiet --noreplace app-admin/sudo
 
@@ -61,6 +63,9 @@ systemctl mask systemd-firstboot.service \
   getty@tty1.service tmp.mount
 
 # Cleanup: per-distro identity, the ebuild repository, caches and logs.
+# Portage trusts binary packages signed with the private key in its keyring, so
+# no two distros may share one. The next emerge makes a new keyring.
+rm -rf /etc/portage/gnupg
 rm -rf /var/db/repos/gentoo /var/cache/distfiles/* /var/cache/binpkgs/* /var/cache/binhost/* /var/tmp/portage
 rm -f /etc/machine-id /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
 : > /etc/machine-id

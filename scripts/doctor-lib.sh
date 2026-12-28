@@ -151,6 +151,14 @@ install_hint() {
   case " $MISE_TOOLS " in
     *" $1 "*) if have mise && [ -f mise.toml ]; then echo "mise install"; return; fi ;;
   esac
+  # Commands whose package has another name.
+  case "$PKG:$1" in
+    apt:xz)     set -- xz-utils ;;
+    dnf:shasum) set -- perl-Digest-SHA ;;
+    *:shasum)   set -- perl ;;
+    *:unshare)  set -- util-linux ;;
+    *:chroot)   set -- coreutils ;;
+  esac
   local q_sys q_apt q_dnf fw_apt fw_pac fw_dnf
   if [ "$HOST_ARCH" = arm64 ]; then
     q_sys=qemu-system-aarch64 q_apt=qemu-system-arm q_dnf=qemu-system-aarch64
@@ -502,9 +510,11 @@ check_hyperv() {
 
 # The wsl2 box needs no VM, Packer or QEMU, so PROVIDERS=wsl2 on its own runs
 # this instead of all the checks for the VM boxes. It is the one box that
-# also builds on native Windows.
+# also builds on native Windows. The arguments are the commands to look for
+# that no other check has covered. Only checked when PROVIDERS asks for it.
 check_wsl2() {
   local c
+  case " ${PROVIDERS:-} " in *" wsl2 "*) ;; *) return ;; esac
   section "WSL2"
   [ "${WSL2:-none}" != none ] || { fail "$BOX has no WSL2 box"; return; }
   ok "$PLATFORM"
@@ -526,7 +536,7 @@ check_wsl2() {
       note "make test PROVIDERS=wsl2 needs Windows with WSL2" ;;
     *) fail "a WSL2 box is built on Linux or Windows"; return ;;
   esac
-  for c in make jq curl shasum; do
+  for c in "$@"; do
     if have "$c"; then ok "$c"; else fail "$c not found"; fix "$(install_hint "$c")"; fi
   done
 }
@@ -577,7 +587,7 @@ doctor_main() {
   printf 'Checking this machine for building and testing %s (%s/)\n' "$BOX" "$DISTRO"
   detect_platform
   if [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
-    check_wsl2
+    check_wsl2 make jq curl shasum
     check_publish
     check_disk
   elif check_platform; then
@@ -587,8 +597,11 @@ doctor_main() {
     check_virtualbox
     check_vz
     check_hyperv
+    check_wsl2 shasum
     check_publish
     check_disk
+  else
+    check_wsl2 make jq curl shasum
   fi
   echo ""
   # mise run deps installs everything the platform hints below name.

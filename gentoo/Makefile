@@ -26,6 +26,7 @@ BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
 # Completes "built from ..." in the release notes.
 IMAGE_SOURCE := the weekly Gentoo cloud-init disk image
+WSL2_SOURCE  := the weekly Gentoo stage3 (systemd)
 # Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
 # installed (KVM is the usual hypervisor there).
 ifeq ($(shell uname -s),Darwin)
@@ -131,7 +132,7 @@ all: build test
 # Packer needs an ISO tool for the cloud-init seed CD.
 preflight:
 	@missing=; \
-	for c in $(if $(VM_PROVIDERS),packer $(QEMU_BINARY) qemu-img) jq curl; do \
+	for c in $(if $(VM_PROVIDERS),packer $(QEMU_BINARY) qemu-img) $(if $(filter wsl2,$(PROVIDERS)),shasum) jq curl; do \
 	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
 	[ -z "$(VM_PROVIDERS)" ] || command -v xorriso >/dev/null || command -v mkisofs >/dev/null || \
 	  command -v hdiutil >/dev/null || missing="$$missing xorriso"; \
@@ -183,7 +184,8 @@ build-hyperv: $(LIBVIRT_IMAGE)
 # sudo on Linux or a WSL distro on Windows; see ../scripts/wsl2-rootfs.sh).
 build-wsl2:
 	@if [ -n "$(STAGE3_URL)" ]; then set -- "$(STAGE3_URL)" "$(STAGE3_CHECKSUM)"; \
-	else set -- $$(scripts/stage3.sh $(ARCH)) || exit 1; fi; \
+	  [ -n "$$2" ] || { echo "STAGE3_URL needs STAGE3_CHECKSUM=sha256:..." >&2; exit 1; }; \
+	else set -- $$(scripts/stage3.sh $(ARCH)); [ -n "$$2" ] || exit 1; fi; \
 	echo "stage3: $$1"; \
 	mkdir -p output-wsl2; \
 	tarball=output-wsl2/$$(basename "$$1"); \
@@ -264,7 +266,7 @@ publish: check-size
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
 	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
-	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" | \
+	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" "$(WSL2_SOURCE)" | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
 

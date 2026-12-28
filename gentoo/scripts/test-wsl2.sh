@@ -104,6 +104,7 @@ guest vagrant "version=$version"'
   sudo -n true; echo "passwordless sudo: ok"
   grep -qx "VERSION=$version" /etc/hako-release; cat /etc/hako-release
   test -s /etc/machine-id
+  test ! -e /etc/portage/gnupg; echo "no shared Portage signing key: ok"
   test "$(findmnt -no OPTIONS /mnt/c | grep -c "uid=1000")" = 1
   # The handler is shared by all running distros, so another one can hide that
   # this one did not register it.

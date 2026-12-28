@@ -1,0 +1,3 @@
+# LF on every platform. On Windows, WSL's bash runs these scripts from the
+# checkout and files are copied into images, and CRLF breaks both.
+* text=auto eol=lf
