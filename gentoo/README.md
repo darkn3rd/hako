@@ -383,7 +383,10 @@ and Packer's `virtualbox-ovf` builder boots it and runs
    `/etc/portage/package.accept_keywords/hako-virtualbox` accepts them. The
    modules package has `USE=dist-kernel`
    (`/etc/portage/package.use/hako-virtualbox`), so Portage rebuilds the
-   modules after every `gentoo-kernel-bin` update.
+   modules after every `gentoo-kernel-bin` update. The build also leaves a
+   patch for `vboxguest` in
+   `/etc/portage/patches/app-emulation/virtualbox-guest-modules/`, which
+   Portage applies to those rebuilds too (see [Challenges](#challenges)).
 
 Shared folders use vboxsf on arm64 and amd64 alike. (Alpine and NixOS fall
 back to rsync on arm64, because their kernels have no VirtualBox modules
@@ -410,6 +413,16 @@ VirtualBox box (VirtualBox ignores TRIM on VMDK disks).
   clears that condition and adds an `ExecCondition` that looks for
   VirtualBox's PCI vendor (`0x80ee`, the guest device `vboxguest` binds to)
   instead. `make test` checks that the service is active.
+- **Some boots hung before SSH came up.** `vboxguest` 7.2.24 releases a
+  kernel lock (RCU) that it never took, when it loads on Linux 6.5 or later
+  ([VirtualBox issue 940](https://github.com/VirtualBox/virtualbox/issues/940)).
+  Usually the kernel only logs a warning in `rcu_sched_clock_irq`, but about
+  3% of boots with two CPUs froze: 9 of 300 with the original driver, none of
+  290 with the fix. `files/virtualbox/vboxguest-rcu-unlock.patch` removes
+  the extra unlock. When a VirtualBox release has the fix, the patch stops
+  applying and the build fails: delete the patch then. In a VM made from an
+  older box, delete it from `/etc/portage/patches` if a
+  `virtualbox-guest-modules` update fails for that reason.
 
 ## Building
 
@@ -454,8 +467,8 @@ joined it, log in again or run `newgrp libvirt` (or
   [Testing](../README.md#testing)): boot time, SSH, one network file, a
   second boot, Docker. It boots with each provider's default mode, so BIOS
   on amd64.
-- `make test` on the VirtualBox box also checks that VBoxService is active
-  and that `/vagrant` is a vboxsf mount.
+- `make test` on the VirtualBox box also checks that VBoxService is active,
+  that `vboxguest` has the RCU fix and that `/vagrant` is a vboxsf mount.
 - `make fixtures-test` boots the example Vagrantfiles above, in each boot
   mode, and checks that the guest booted in the mode its name claims (see
   [Testing example Vagrantfiles](../README.md#testing-example-vagrantfiles)).

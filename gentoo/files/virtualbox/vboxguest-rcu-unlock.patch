@@ -1,0 +1,22 @@
+vboxguest: don't release an RCU read lock that was never taken
+
+rtR0MemObjLinuxVirtToPage() reads a page table entry with __pte_map() on
+Linux 6.5 and later, which takes no lock, but still calls pte_unmap(), which
+calls rcu_read_unlock() there. The unbalanced unlock makes the kernel warn in
+rcu_sched_clock_irq() on some boots and hangs others for good.
+
+https://github.com/VirtualBox/virtualbox/issues/940
+
+--- a/vboxguest/r0drv/linux/memobj-r0drv-linux.c
++++ b/vboxguest/r0drv/linux/memobj-r0drv-linux.c
+@@ -1319,7 +1319,9 @@
+     if (RT_UNLIKELY(!pEntry))
+         return NULL;
+     u.Entry = *pEntry;
+-# if RTLNX_VER_MIN(2,5,5) || defined(pte_offset_map)
++# if RTLNX_VER_MIN(6,5,0) || RTLNX_RHEL_RANGE(9,4, 9,99)
++    /* __pte_map() does not take the RCU read lock that pte_unmap() drops. */
++# elif RTLNX_VER_MIN(2,5,5) || defined(pte_offset_map)
+     pte_unmap(pEntry);
+ # endif
+ 

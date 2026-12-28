@@ -120,6 +120,12 @@ if [[ $provider == virtualbox ]]; then
   vagrant ssh -c 'set -e
     systemctl is-active virtualbox-guest-additions.service
     mount -t vboxsf
+    ko=$(sudo modinfo -n vboxguest)
+    test -f "$ko"
+    if grep -q __rcu_read_unlock "$ko"; then
+      echo "FAIL: vboxguest lacks the RCU fix; some boots will hang" >&2; exit 1
+    fi
+    echo "vboxguest RCU fix: ok"
     test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
 fi
 

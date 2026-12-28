@@ -31,6 +31,17 @@ build {
 
   # --- virtualbox: the image is already configured; add guest support ----
   provisioner "shell" {
+    only   = ["virtualbox-ovf.virtualbox"]
+    inline = ["mkdir -p /tmp/hako"]
+  }
+
+  provisioner "file" {
+    only        = ["virtualbox-ovf.virtualbox"]
+    sources     = ["${path.root}/../files/virtualbox/vboxguest-rcu-unlock.patch"]
+    destination = "/tmp/hako/"
+  }
+
+  provisioner "shell" {
     only            = ["virtualbox-ovf.virtualbox"]
     execute_command = "{{ .Vars }} sudo -E bash -euo pipefail '{{ .Path }}'"
     scripts         = ["${path.root}/../scripts/guest-additions.sh"]
