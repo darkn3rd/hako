@@ -1,3 +1,4 @@
-# LF on every platform. On Windows, WSL's bash runs these scripts from the
-# checkout and files are copied into images, and CRLF breaks both.
-* text=auto eol=lf
+# Never convert line endings, whatever core.autocrlf says: every file is checked
+# out and committed with the bytes it has. The scripts run on Linux and in WSL,
+# also from a checkout on Windows, and CRLF breaks them.
+* -text
