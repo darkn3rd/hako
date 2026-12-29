@@ -15,6 +15,8 @@
 # image installs NixOS onto a second disk with the official installer tools
 # (build-installer), and that disk, booted on its own, becomes the box.
 
+include ../scripts/require-sh.mk
+
 OS         := nixos
 OS_VERSION := 26.05
 CHANNEL    := https://channels.nixos.org/nixos-$(OS_VERSION)

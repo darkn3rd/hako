@@ -13,6 +13,8 @@
 # arm64 and amd64, each built natively (never emulated) from Fedora's Cloud
 # Base Generic image for that architecture.
 
+include ../scripts/require-sh.mk
+
 OS         := fedora
 OS_VERSION := 45
 NAME       := $(OS)-$(OS_VERSION)

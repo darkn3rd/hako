@@ -19,6 +19,8 @@
 # VERSION defaults to today's date (YYYY.MM.DD). Pass VERSION=... to test or
 # publish a box built on another day.
 
+include ../scripts/require-sh.mk
+
 OS         := ubuntu
 OS_VERSION := 26.04
 BASE_NAME  := $(OS)-$(OS_VERSION)

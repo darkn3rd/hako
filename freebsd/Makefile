@@ -14,6 +14,8 @@
 # BASIC-CLOUDINIT (UFS) VM image for that architecture, which FreeBSD
 # publishes xz-compressed: it is downloaded and unpacked into IMAGE_CACHE.
 
+include ../scripts/require-sh.mk
+
 OS         := freebsd
 OS_VERSION := 15.1
 NAME       := $(OS)-$(OS_VERSION)

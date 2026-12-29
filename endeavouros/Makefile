@@ -20,6 +20,8 @@
 # tarball, or Arch Linux ARM's on arm64) plus the EndeavourOS repository and
 # tools (build-installer). That disk, booted on its own, becomes the box.
 
+include ../scripts/require-sh.mk
+
 OS         := endeavouros
 NAME       := $(OS)
 BOX        := hako/$(NAME)

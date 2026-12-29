@@ -15,6 +15,8 @@
 # amd64 only: Arch Linux publishes no official arm64 cloud image (Arch Linux
 # ARM is a separate project), and boxes are built natively, never emulated.
 
+include ../scripts/require-sh.mk
+
 OS         := archlinux
 NAME       := $(OS)
 BOX        := hako/$(NAME)
