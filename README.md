@@ -9,7 +9,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published), `wsl2` (new, not yet published) |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published), `wsl2` (amd64) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
@@ -512,15 +512,10 @@ What a provider can count on in the image:
 vagrant plugin install vagrant-wsl2
 ```
 
-Until the box is published, add the one you built, from `gentoo/`:
-
-```powershell
-vagrant box add --name hako/gentoo boxes/gentoo-<version>-wsl2-amd64.box
-```
-
 ```ruby
 Vagrant.configure("2") do |config|
   config.vm.box = "hako/gentoo"
+  config.vm.box_url = "https://darkn3rd.github.io/hako/gentoo.json"
   config.vm.provider :wsl2
 end
 ```
@@ -1384,8 +1379,7 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    (free for public boxes), with provider URLs pointing at the GitHub
    release assets, so `config.vm.box = "hako/ubuntu-26.04"` works without
    `box_url`.
-5. **WSL2: publish the Gentoo box.**
-6. **Later providers:** `parallels`, `vmware_desktop`, `utm`.
+5. **Later providers:** `parallels`, `vmware_desktop`, `utm`.
 
 ## License
 
