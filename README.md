@@ -337,6 +337,74 @@ machine type, EFI firmware and VirtualBox platform are all chosen from `ARCH`
 Boxes land in `boxes/`, named
 `ubuntu-26.04-<version>-<provider>-<arch>.box`.
 
+### Source images
+
+Every build starts from an image downloaded from the distribution (160 MB to
+1.2 GB). `scripts/fetch-source.sh` keeps these downloads in one directory per
+user, so builds of any distro, branch or worktree download each image once:
+
+| Setting | Directory |
+|---|---|
+| `HAKO_SOURCE_DIR` not set | `~/.cache/hako/sources` (`$XDG_CACHE_HOME/hako/sources` if that is set) |
+| `HAKO_SOURCE_DIR=/path` | `/path`, which must exist |
+
+Each build still asks the distribution for the current checksum. An image
+with that checksum is used from the directory; otherwise it is downloaded
+under a temporary name, checked, and only then renamed. The whole file is
+checked every time, so a damaged file is replaced, and an image rebuilt under
+the same URL is downloaded again. File names start with the checksum, for
+example `3deac6366b7ab3a2-ubuntu-26.04-server-cloudimg-amd64.img`.
+
+To share the downloads between machines, create a directory on a file share
+and set the variable on each of them, with an absolute path:
+
+```bash
+mkdir /Volumes/nas/hako-sources                      # once
+export HAKO_SOURCE_DIR=/Volumes/nas/hako-sources     # e.g. in ~/.zshrc
+make ubuntu-build
+```
+
+- **Several builds at once** are safe, on one machine or several. No locks
+  are used, so builds that need the same missing image at the same moment
+  each download it, and one copy is kept.
+- **If the directory is missing** (a share that is not mounted), the build
+  says so and uses the default directory. It never creates the directory you
+  set, since that could fill the local disk under a mount point.
+- **If the share is read-only or full**, images already on it are used, and
+  new ones go to the default directory.
+- **If the share hangs**, so does the build, as with any other program
+  reading from it. Unset `HAKO_SOURCE_DIR` to build without it.
+
+Old images are not removed. The directory holds nothing else, so to clear it,
+delete its files while no build is running:
+
+```bash
+ls -lh ~/.cache/hako/sources
+rm -rf ~/.cache/hako/sources          # or the files in HAKO_SOURCE_DIR
+```
+
+Earlier versions left downloads in `<distro>/packer/packer_cache/` and
+`~/.cache/hako/freebsd/`. Both can be deleted too.
+
+`CLOUD_IMAGE_URL=... CLOUD_IMAGE_CHECKSUM=sha256:...` builds from another
+image (`HELPER_IMAGE_URL` and `HELPER_IMAGE_CHECKSUM` for NixOS and
+EndeavourOS), and it is kept the same way. Packer handles these itself, as
+before: a local file, and a checksum that is not a sha256 or sha512 value
+(such as `none` or `file:https://...`).
+
+What each distro keeps there:
+
+- **Ubuntu, Arch Linux, Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora and
+  Alpine Linux:** the cloud image.
+- **FreeBSD:** the `.xz` download, unpacked into `output-source/` for each
+  build and deleted after it.
+- **NixOS and EndeavourOS:** the Debian image for the helper VM, the same
+  file that the Debian box uses. The rest is downloaded inside that VM and
+  not kept: the NixOS channel, and for EndeavourOS the Arch root file system
+  (the arm64 one has a signature but no published SHA-256).
+
+`scripts/test-fetch-source.sh` tests the script without a network.
+
 ### libvirt
 
 Packer's `qemu` builder boots the cloud image itself as the disk
@@ -1161,9 +1229,9 @@ challenges met building the box. The differences from the Ubuntu box:
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes.
 - **The image is xz-compressed**, which Packer cannot read: `make build`
-  downloads it, checks its SHA-256 from the release's `CHECKSUM.SHA256`,
-  and unpacks it into `~/.cache/hako/freebsd` (`IMAGE_CACHE`), reusing it
-  while it matches. `xz` is needed on the host (`mise run deps` installs it).
+  checks the download against the release's `CHECKSUM.SHA256` and unpacks it
+  for each build (see [Source images](#source-images)). `xz` is needed on the
+  host (`mise run deps` installs it).
 - **Updated at build time:** the base system with `pkg` (FreeBSD 15 installs
   it as packages) or `freebsd-update`, and packages with `pkg upgrade`; the
   VM then reboots into the updated system.
@@ -1351,7 +1419,9 @@ freebsd/               FreeBSD 15.1 box (same layout)
 nixos/                 NixOS 26.05 box (same layout, plus nixos/ with the
                        box's configuration.nix)
 endeavouros/           EndeavourOS box (same layout)
-scripts/               shared by every distro: catalog.sh and release-notes.sh
+scripts/               shared by every distro: fetch-source.sh (downloads and
+                       keeps the source images; test-fetch-source.sh tests
+                       it), catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
                        scripts/install-deps), vbox-guest-additions.sh

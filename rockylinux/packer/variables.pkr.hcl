@@ -32,6 +32,13 @@ variable "cloud_image_checksum" {
   description = "Checksum of the image, e.g. sha256:<hex>."
 }
 
+# The verified local copy of that image (../scripts/fetch-source.sh), used
+# instead of downloading cloud_image_url when set.
+variable "cloud_image_file" {
+  type    = string
+  default = ""
+}
+
 variable "accelerator" {
   type        = string
   description = "QEMU accelerator: hvf on a Mac, kvm on Linux."

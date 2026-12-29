@@ -136,8 +136,9 @@ build-libvirt:
 	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
-	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" .
+	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var cloud_image_file="$$file" .
 
 # Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
 # OVF, then let Packer add the Guest Additions. (The cloud image variables

@@ -6,7 +6,7 @@ source "qemu" "libvirt" {
   output_directory = "${path.root}/../output-libvirt"
 
   # The cloud image *is* the disk; Packer copies it and grows it.
-  iso_url      = var.cloud_image_url
+  iso_url      = var.cloud_image_file != "" ? var.cloud_image_file : var.cloud_image_url
   iso_checksum = var.cloud_image_checksum
   disk_image   = true
   disk_size    = var.disk_size
