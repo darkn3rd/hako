@@ -52,7 +52,7 @@ Nothing went wrong that was particular to AlmaLinux.
 ### VirtualBox Guest Additions fail to build on AlmaLinux 10.3
 
 **Symptom.** `make build` finishes the libvirt box, then the VirtualBox build
-fails in `scripts/guest-additions.sh`:
+fails in `../scripts/vbox-guest-additions.sh`:
 
 ```
 dirops.c:1418:23: error: initialization of 'struct dentry * (*)(...)'

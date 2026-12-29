@@ -48,8 +48,13 @@ modinfo vboxsf vboxguest
 # A module that unlocks RCU must also lock it.
 ko=$(modinfo -n vboxguest)
 test -f "$ko"
-if grep -q __rcu_read_unlock "$ko" && ! grep -q __rcu_read_lock "$ko"; then
+# grep sees no symbols in a compressed module, so unpack it first.
+case $ko in *.xz) unpack="xz -dc" ;; *.zst) unpack="zstd -dc" ;; *.gz) unpack="gzip -dc" ;; *) unpack="cat" ;; esac
+plain=$(mktemp)
+$unpack "$ko" > "$plain"
+if grep -q __rcu_read_unlock "$plain" && ! grep -q __rcu_read_lock "$plain"; then
   echo "$ko releases an RCU lock it never takes; some boots will hang" >&2
   exit 1
 fi
+rm -f "$plain"
 usermod -aG vboxsf vagrant
