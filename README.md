@@ -117,6 +117,43 @@ before they are published:
 config.vm.box_url = "file:///path/to/hako/boxes/ubuntu-26.04.local.json"
 ```
 
+### VirtualBox on Windows with Hyper-V
+
+If Windows runs Hyper-V, use the `hyperv` box where there is one
+([Hyper-V](#hyper-v): Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo;
+until it is published, build it). VirtualBox works there too, but it has to
+run on top of Hyper-V, and some boots stall before SSH comes up.
+
+On Windows Server 2025 (VirtualBox 7.2.24, a 4-CPU Intel NUC), 8 of 100 boots
+of the Debian box had no SSH after two minutes; the others usually took about
+30 seconds.
+
+| CPUs and firmware | No SSH after two minutes |
+|-------------------|--------------------------|
+| 1, UEFI           | 1 of 20                  |
+| 2, UEFI           | 2 of 20                  |
+| 3, UEFI           | 4 of 20                  |
+| 4, UEFI           | 0 of 20                  |
+| 2, BIOS           | 1 of 20                  |
+
+These numbers are too small to say that one setting is better than another.
+Setting `--paravirt-provider hyperv` didn't stop the stalls either (3 of 12).
+Most were early in the kernel's startup, and none showed the Guest Additions
+driver loaded, so this isn't a Guest Additions problem.
+
+- **If a boot stalls,** stop the VM and start it again:
+  `vagrant halt --force`, then `vagrant up`.
+- **The first boot of a new VM is slower.** It spent about 40 seconds in the
+  firmware before Linux started. Vagrant's default `boot_timeout` (300
+  seconds) is long enough; don't set it much lower.
+- **`VERR_NEM_NOT_AVAILABLE`** means the Windows Hypervisor Platform is off.
+  VirtualBox needs it when Hyper-V is on. From an elevated PowerShell, then
+  restart Windows:
+
+  ```powershell
+  Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform
+  ```
+
 ### What is in the box
 
 - Ubuntu 26.04 server cloud image (arm64 or amd64), packages upgraded at build time.
