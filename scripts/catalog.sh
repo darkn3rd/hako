@@ -32,6 +32,6 @@ jq --arg name "$name" --arg v "$version" --arg p "$provider" --arg a "$arch" \
           | add | sort_by(.name, .architecture))
       else . end)
   | .versions |= sort_by(.version | split(".") | map(tonumber)) | .versions |= reverse
-' "$catalog" > "$tmp"
+' "$catalog" | tr -d '\r' > "$tmp"   # jq for Windows writes CRLF
 mv "$tmp" "$catalog"
 echo "$catalog: $name $version $provider/$arch sha256=$checksum"

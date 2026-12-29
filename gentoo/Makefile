@@ -30,9 +30,11 @@ REPO       := darkn3rd/hako
 IMAGE_SOURCE := the weekly Gentoo cloud-init disk image
 WSL2_SOURCE  := the weekly Gentoo stage3 (systemd)
 # Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
-# installed (KVM is the usual hypervisor there).
+# installed (KVM is the usual hypervisor there). Windows builds the wsl2 one.
 ifeq ($(shell uname -s),Darwin)
 PROVIDERS  ?= libvirt virtualbox
+else ifneq ($(findstring _NT,$(shell uname -s)),)
+PROVIDERS  ?= wsl2
 else
 PROVIDERS  ?= libvirt$(if $(shell command -v VBoxManage 2>/dev/null), virtualbox)
 endif

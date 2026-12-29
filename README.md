@@ -192,11 +192,14 @@ box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 
 ### Building on Windows
 
-Of the boxes, only the [WSL2 one](#wsl2) is built on Windows itself. `make`
-needs a Unix shell there, with the tools on its `PATH`:
+Of the boxes, only the [WSL2 one](#wsl2) is built on Windows itself, so there it
+is the default for `gentoo/`. In an MSYS2 or Cygwin shell, `mise run deps`
+installs what is missing and `mise run doctor` checks the machine, including the
+Windows features that WSL2 needs (see [below](#setting-up-with-mise)). `make`
+needs a Unix shell, with the tools on its `PATH`:
 
 - **MSYS2** is the shell to use. It ignores most of the Windows `PATH`, so
-  install the tools in it: `pacman -S make jq perl` (`shasum` comes with Perl).
+  install the tools in it: `pacman -S make jq perl openssh` (`shasum` comes with Perl).
   `make publish` also needs `gh`. To use the one installed in Windows, set
   `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
 - **PowerShell** has no Unix shell on its `PATH`, and `make` stops with a
@@ -208,8 +211,20 @@ needs a Unix shell there, with the tools on its `PATH`:
   ```
 
   Add `-use-full-path` before `-c` to keep the Windows `PATH`, for `gh`.
-- **Cygwin** should work too, with the same tools installed, but it hasn't been
-  tested.
+- **Cygwin** works too: `apt-cyg install make jq curl perl openssh`, or with
+  Chocolatey, in an elevated PowerShell:
+
+  ```powershell
+  choco install -y --source=cygwin make jq curl perl openssh
+  ```
+
+  A package name it doesn't know is skipped without an error, so check with
+  `mise run doctor`. To run `make` from PowerShell, in the distro's directory:
+
+  ```powershell
+  $env:CHERE_INVOKING = 1
+  & "C:\tools\cygwin\bin\bash.exe" --login -c "make build test"
+  ```
 
 Git Bash isn't needed. If you already have it, it works as well, with `make` and
 `jq` installed in Windows.
@@ -248,7 +263,10 @@ package manager:
 - **Vagrant on Linux:** on Debian/Ubuntu and Fedora it comes from
   HashiCorp's repository, since distro packages are older than 2.4. On Arch
   it comes from the AUR through `paru` or `yay`, if one is installed.
-- **Then, everywhere:** the Vagrant plugin `make test` uses (`vagrant-qemu`
+- **Windows, for the WSL2 box:** `pacman` in MSYS2, or `apt-cyg` in Cygwin,
+  installs `make`, `jq`, `curl`, Perl and OpenSSH. It only says how to turn on
+  Windows features or add a WSL distro, and does nothing more.
+- **Then, on macOS and Linux:** the Vagrant plugin `make test` uses (`vagrant-qemu`
   on macOS, `vagrant-libvirt` on Linux), and Vagrant's insecure key, which
   the build logs in with.
 
@@ -289,10 +307,16 @@ Additions. They still can't run VMs at the same time.
   disk space.
 
 When something fails, the fixes start with `mise run deps`, followed by the
-individual commands for this platform (Homebrew, apt, pacman or dnf). Native
-Windows is detected and pointed at WSL2 with nested virtualization, which
-counts as a Linux host. Exit status is 1 if any check fails; warnings don't
+individual commands for this platform (Homebrew, apt, pacman, dnf or apt-cyg).
+Exit status is 1 if any check fails; warnings don't
 fail it.
+
+On Windows, `doctor` checks for the WSL2 box where the distro has one: the
+tools, the WSL distro to build in, and that Virtual Machine Platform is on.
+`PROVIDERS=hyperv mise run doctor` checks what testing a Hyper-V box needs: that
+Hyper-V and its PowerShell module are on, and that you may manage it. Windows
+Home doesn't have Hyper-V. The other boxes can be built in WSL2 with nested
+virtualization, which counts as a Linux host.
 
 Both scripts work without mise too (`scripts/doctor`,
 `scripts/install-deps`). What a distro needs is in its
@@ -568,11 +592,12 @@ virtualization:
 2. `../scripts/wsl2-rootfs.sh` unpacks it in a temporary directory, runs the
    distro's `scripts/wsl2.sh` in a chroot as root, and packs the result as a
    `.wsl` file, which is a gzipped tar. On Linux it uses `sudo`. On Windows
-   (MSYS2 or Git Bash) it runs in the default WSL distro, or the one named in
+   (MSYS2 or Cygwin) it runs in the default WSL distro, or the one named in
    `WSL_BUILD_DISTRO`, and installs nothing there.
 3. `../scripts/make-wsl2-box.sh` packs that as a Vagrant box.
 
-`PROVIDERS=wsl2 mise run doctor` checks a machine for this.
+`PROVIDERS=wsl2 mise run doctor` checks a machine for this; on Windows,
+`mise run doctor` is enough.
 
 **Box format.** An uncompressed tar with three files:
 
