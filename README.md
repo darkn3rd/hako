@@ -347,6 +347,22 @@ considered:
 Option 1 keeps a single base: both boxes are the same configured cloud
 image, the VirtualBox build is short, and no installer runs at all.
 
+**`vboxguest` can hang a boot.** VirtualBox's own guest driver releases a
+kernel lock (RCU) that it never took, when it loads on Linux 6.5 or later
+([VirtualBox issue 940](https://github.com/VirtualBox/virtualbox/issues/940),
+still open in 7.2.24). Usually the kernel only logs a warning in
+`rcu_sched_clock_irq`, but some boots freeze before SSH comes up: 9 of 300
+in a test with Gentoo and two CPUs, and none of 290 with the fix. Each box
+avoids it in one of two ways, and `make test` checks for it:
+
+- Ubuntu, Debian, Fedora, Rocky Linux and AlmaLinux build the driver from the
+  Guest Additions ISO. `scripts/vbox-guest-additions.sh` fixes the source
+  before it installs it, so modules rebuilt for a later kernel have the fix
+  too. Installing other Guest Additions in a VM (the vagrant-vbguest plugin
+  does this) brings the bug back until VirtualBox fixes it.
+- NixOS uses the driver in the Linux kernel, which does not have the bug.
+  Alpine, Arch Linux and EndeavourOS always did.
+
 ### Hyper-V
 
 ```bash
@@ -1199,7 +1215,9 @@ The differences from the Ubuntu box:
   escape when a login shell exits, which breaks Vagrant's parsing of its own
   commands' output on `vagrant up`.
 - **VirtualBox:** on amd64 the box enables
-  `virtualisation.virtualbox.guest` (in `/etc/nixos/hako-provider.nix`);
+  `virtualisation.virtualbox.guest` (in `/etc/nixos/hako-provider.nix`),
+  with the kernel's own modules (`use3rdPartyModules = false`; see
+  [virtualbox](#virtualbox));
   Linux has no VirtualBox guest modules on arm64, so there the box
   Vagrantfile uses an rsync shared folder.
 - **Kernel:** the 6.12 LTS kernel (`linuxPackages_6_12`, from NixOS's
@@ -1317,7 +1335,9 @@ endeavouros/           EndeavourOS box (same layout)
 scripts/               shared by every distro: catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
-                       scripts/install-deps), and the Hyper-V box's
+                       scripts/install-deps), vbox-guest-additions.sh
+                       (VirtualBox boxes built from the ISO), and the
+                       Hyper-V box's
                        hyperv-guest.sh, make-hyperv-box.sh and
                        hyperv-test-lib.sh, and the WSL2 box's
                        wsl2-rootfs.sh and make-wsl2-box.sh

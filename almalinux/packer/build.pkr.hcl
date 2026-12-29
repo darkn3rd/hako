@@ -49,7 +49,10 @@ build {
   provisioner "shell" {
     only            = ["virtualbox-ovf.virtualbox"]
     execute_command = "{{ .Vars }} sudo -E bash -euo pipefail '{{ .Path }}'"
-    scripts         = ["${path.root}/../scripts/guest-additions.sh"]
+    scripts = [
+      "${path.root}/../scripts/guest-additions.sh",
+      "${path.root}/../../scripts/vbox-guest-additions.sh",
+    ]
   }
 
   # --- every provider -----------------------------------------------------
