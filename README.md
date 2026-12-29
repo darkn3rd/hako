@@ -9,7 +9,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published), `wsl2` (amd64) |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64), `wsl2` (amd64) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
@@ -1372,8 +1372,8 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
 3. **Hyper-V (amd64): publish the boxes.** The build exists for
    Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (see
    [Hyper-V](#hyper-v)), and each box passed `make test PROVIDERS=hyperv` on
-   Windows Server 2025. What is left is to publish them. The other distros,
-   and Hyper-V on Windows on ARM (arm64), are later options.
+   Windows Server 2025. Gentoo's is published; the other four are left. The
+   other distros, and Hyper-V on Windows on ARM (arm64), are later options.
 
 4. **Optional: register `hako/ubuntu-26.04` on the HCP Vagrant Registry**
    (free for public boxes), with provider URLs pointing at the GitHub

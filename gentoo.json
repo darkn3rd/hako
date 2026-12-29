@@ -5,6 +5,46 @@
       "version": "2026.12.29",
       "providers": [
         {
+          "name": "hyperv",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-hyperv-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "e3c9564b68cb892f5f7e1e0eb0e50f986bea3f77b64dd86b7b31d373035ca6bb"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "85971c0a9a372cca2b44ae98640ef7f677e03156d081bfa6d6e4841cf399d414"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "193f1448f18513715876ab38bfc176eb3fd4ad9d7f5a2dff9403f57788b0696f"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-virtualbox-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "e5cae83e78ae0e9e2dcc3ef4a0e62b399d73fb782739a41336105da361fdf181"
+        },
+        {
+          "name": "virtualbox",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-virtualbox-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "b037016d4ae3b5dc89a9412f2f3650873e2d518b674567f0868f54d94ad15f3c"
+        },
+        {
           "name": "wsl2",
           "architecture": "amd64",
           "default_architecture": true,
