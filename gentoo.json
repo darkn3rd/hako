@@ -2,6 +2,19 @@
   "name": "hako/gentoo",
   "versions": [
     {
+      "version": "2026.12.29",
+      "providers": [
+        {
+          "name": "wsl2",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/gentoo-v2026.12.29/gentoo-2026.12.29-wsl2-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "54f9223e0b3132ccd0b5a35be83522dfa7bf72a1f276e1185b573d6dd613f34a"
+        }
+      ]
+    },
+    {
       "version": "2026.12.20",
       "providers": [
         {
