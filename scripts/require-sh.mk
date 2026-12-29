@@ -6,9 +6,10 @@ define no_sh
 
 
 make found no Unix shell (sh.exe) on the PATH, and cmd.exe can't run this
-Makefile. Run make in a Git Bash or MSYS2 shell, or from PowerShell with:
+Makefile. Run make in an MSYS2 shell, or from PowerShell through MSYS2 (it is
+in C:\tools\msys64 when Chocolatey installed it):
 
-  & "C:\Program Files\Git\bin\bash.exe" -lc "make $(MAKECMDGOALS) $(MAKEOVERRIDES)"
+  & "C:\msys64\msys2_shell.cmd" -defterm -no-start -here -msys -c "make $(MAKECMDGOALS) $(MAKEOVERRIDES)"
 
 See "Building on Windows" in the README.md at the top of the repository
 

@@ -195,17 +195,24 @@ box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 Of the boxes, only the [WSL2 one](#wsl2) is built on Windows itself. `make`
 needs a Unix shell there, with the tools on its `PATH`:
 
-- **Git Bash** sees the Windows `PATH`, so tools installed for Windows work,
-  for example with `choco install make jq gh`. `shasum` comes with Git.
-- **MSYS2** ignores most of the Windows `PATH`, so install the tools there:
-  `pacman -S make jq perl`. For `make publish`, which needs `gh`, use Git Bash,
-  or set `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
+- **MSYS2** is the shell to use. It ignores most of the Windows `PATH`, so
+  install the tools in it: `pacman -S make jq perl` (`shasum` comes with Perl).
+  `make publish` also needs `gh`. To use the one installed in Windows, set
+  `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
 - **PowerShell** has no Unix shell on its `PATH`, and `make` stops with a
-  message that says so. Go through Git Bash instead, in the distro's directory:
+  message that says so. Go through MSYS2 instead, in the distro's directory
+  (MSYS2 is in `C:\tools\msys64` when Chocolatey installed it):
 
   ```powershell
-  & "C:\Program Files\Git\bin\bash.exe" -lc "make build test PROVIDERS=wsl2"
+  & "C:\msys64\msys2_shell.cmd" -defterm -no-start -here -msys -c "make build test PROVIDERS=wsl2"
   ```
+
+  Add `-use-full-path` before `-c` to keep the Windows `PATH`, for `gh`.
+- **Cygwin** should work too, with the same tools installed, but it hasn't been
+  tested.
+
+Git Bash isn't needed. If you already have it, it works as well, with `make` and
+`jq` installed in Windows.
 
 ### Setting up with mise
 
