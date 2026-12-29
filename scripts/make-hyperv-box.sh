@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Package a Hyper-V Vagrant box from a finished qcow2 image: a dynamic VHDX,
+# Package a Hyper-V Vagrant box from a finished qcow2 or VHDX image: a dynamic VHDX,
 # a VM configuration, metadata.json and the box's Vagrantfile. Needs only
-# qemu-img, so it runs on the Mac or Linux host that built the image.
+# qemu-img, so it runs on the host that built the image: a Mac, Linux, or
+# Windows (MSYS2 or Cygwin), where the image is a VHDX.
 #
-#   scripts/make-hyperv-box.sh IMAGE.qcow2 ARCH VAGRANTFILE OUT.box VM_NAME
+#   scripts/make-hyperv-box.sh IMAGE ARCH VAGRANTFILE OUT.box VM_NAME
 #
 # Vagrant's Hyper-V provider takes a .vmcx (binary, written by Hyper-V) or an
 # .xml configuration. For .xml it creates a new VM itself and reads only the
@@ -14,11 +15,11 @@
 set -euo pipefail
 
 if [ "$#" -ne 5 ]; then
-  echo "usage: $0 <qcow2-image> <arch> <vagrantfile> <output-box> <vm-name>" >&2
+  echo "usage: $0 <qcow2-or-vhdx-image> <arch> <vagrantfile> <output-box> <vm-name>" >&2
   exit 1
 fi
 
-SRC_QCOW2="$1"
+SRC_IMAGE="$1"
 ARCH="$2"
 VAGRANTFILE="$3"
 OUT_BOX="$4"
@@ -32,13 +33,20 @@ fi
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+case "$SRC_IMAGE" in *.vhdx) format=vhdx ;; *) format=qcow2 ;; esac
+# qemu-img is a native program on Windows, and Cygwin converts no arguments.
+case $(uname -s) in
+  MSYS*|MINGW*|CYGWIN*) host_path() { cygpath -am "$1"; } ;;
+  *) host_path() { printf '%s\n' "$1"; } ;;
+esac
+
 mkdir -p "$(dirname "$OUT_BOX")" "$WORK_DIR/Virtual Machines" "$WORK_DIR/Virtual Hard Disks"
 
 # 1 MiB blocks, as Microsoft recommends for Linux file systems on a dynamic
 # VHDX: they scatter small writes, and each one allocates a whole block
 # (qemu-img would pick 16 MiB for a disk of this size).
-qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic,block_size=1M \
-  "$SRC_QCOW2" "$WORK_DIR/Virtual Hard Disks/$VM_NAME.vhdx"
+qemu-img convert -f "$format" -O vhdx -o subformat=dynamic,block_size=1M \
+  "$(host_path "$SRC_IMAGE")" "$(host_path "$WORK_DIR/Virtual Hard Disks/$VM_NAME.vhdx")"
 
 cp "$VAGRANTFILE" "$WORK_DIR/Vagrantfile"
 cat > "$WORK_DIR/metadata.json" <<JSON

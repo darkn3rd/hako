@@ -61,10 +61,12 @@ du -sh /usr/lib/firmware 2>/dev/null || true
 # vagrant-libvirt starts VMs with BIOS (SeaBIOS) unless the user configures
 # a UEFI loader, and then nothing boots. The 1 MiB gap before the ESP holds
 # a GRUB BIOS boot partition; the image's GRUB already has the i386-pc
-# platform. Both GRUBs read the same /boot/grub/grub.cfg.
-if [[ $(uname -m) == x86_64 ]] && ! sgdisk -p /dev/vda | awk '$6 == "EF02"' | grep -q .; then
-  sgdisk -a 1 -n 0:34:2047 -t 0:EF02 -c 0:biosboot /dev/vda
-  grub-install --target=i386-pc --boot-directory=/boot /dev/vda
+# platform. Both GRUBs read the same /boot/grub/grub.cfg. The disk is vda in
+# QEMU and sda on Hyper-V.
+disk=/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+if [[ $(uname -m) == x86_64 ]] && ! sgdisk -p "$disk" | awk '$6 == "EF02"' | grep -q .; then
+  sgdisk -a 1 -n 0:34:2047 -t 0:EF02 -c 0:biosboot "$disk"
+  grub-install --target=i386-pc --boot-directory=/boot "$disk"
 fi
 
 # No GRUB menu wait (the default is 5 s): there is one kernel and no one at

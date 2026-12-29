@@ -9,4 +9,5 @@ SUPPORTED="macos/arm64 macos/amd64 linux/arm64 linux/amd64"
 if [ "${DOCTOR_UNAME_S:-$(uname -s)}" = Darwin ]; then VIRTUALBOX=required; else VIRTUALBOX=optional; fi
 EXTRA_TOOLS="curl"
 HYPERV=optional
+HYPERV_ON_WINDOWS=yes
 WSL2=optional

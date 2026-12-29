@@ -3,8 +3,8 @@
 # the Hyper-V build only, after the distro's own scripts/hyperv.sh has
 # installed the KVP daemon and cifs-utils).
 #
-# The image is built under QEMU, so nothing in this build would notice a box
-# that cannot find its disk on Hyper-V. Put the VMBus drivers in the
+# On macOS and Linux the image is built under QEMU, so nothing in that build
+# would notice a box that cannot find its disk on Hyper-V. Put the VMBus drivers in the
 # initramfs by name, for every installed kernel and later ones, and check the
 # result. Not only for the running kernel: with a base image from an earlier
 # day, installing Ubuntu's KVP daemon also installs a newer kernel, and that
@@ -58,7 +58,7 @@ rm -f "$listing"
 
 # Vagrant asks Hyper-V for the VM's address, which Hyper-V only knows from
 # the KVP daemon in the guest. udev or multi-user.target starts it when
-# /dev/vmbus/hv_kvp appears, so it does not run in this build.
+# /dev/vmbus/hv_kvp appears, so it does not run in a build under QEMU.
 systemctl cat hv-kvp-daemon.service >/dev/null 2>&1 ||
   systemctl cat hypervkvpd.service >/dev/null 2>&1 ||
   { echo "no Hyper-V KVP daemon unit" >&2; exit 1; }

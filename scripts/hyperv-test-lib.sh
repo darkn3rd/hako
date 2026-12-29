@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Helpers for testing the Hyper-V boxes, shared by each distro's
-# scripts/test-box.sh and scripts/fixtures. Source it. The boxes are built on
-# a Mac or Linux, but Hyper-V runs only on Windows, where these scripts run
-# in an MSYS2 or Git Bash shell and vagrant is a native Windows program. On
+# scripts/test-box.sh and scripts/fixtures. Source it. Most boxes are built
+# on a Mac or Linux, but Hyper-V runs only on Windows, where these scripts run
+# in an MSYS2 or Cygwin shell and vagrant is a native Windows program. On
 # other hosts everything here leaves paths and settings as they are.
 
 on_windows() {
@@ -24,6 +24,14 @@ host_path() {
 # file_url PATH: file:///home/... or file:///C:/...
 file_url() {
   if on_windows; then printf 'file:///%s\n' "$(cygpath -m "$1")"; else printf 'file://%s\n' "$1"; fi
+}
+
+# hyperv_allow DIR: let Hyper-V keep a VM in DIR, which Vagrant does under the
+# Vagrantfile's directory. Hyper-V runs as SYSTEM (S-1-5-18), which has no
+# access to directories made in Cygwin's /tmp.
+hyperv_allow() {
+  case $(uname -s) in CYGWIN*) ;; *) return 0 ;; esac
+  icacls.exe "$(cygpath -w "$1")" /grant '*S-1-5-18:(OI)(CI)F' >/dev/null
 }
 
 # hyperv_vagrant_config: provider settings for a test Vagrantfile. With

@@ -4,7 +4,7 @@
 #   make                            # build, then test (from gentoo/)
 #   make build                      # boxes into boxes/: libvirt and virtualbox
 #   make build PROVIDERS=libvirt    # just one provider
-#   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
+#   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only; also on Windows)
 #   make build PROVIDERS=wsl2       # the WSL2 box (on Linux, or Windows with WSL)
 #   make test                       # vagrant up each box from a local catalog
 #   make fixtures                   # example Vagrantfiles per provider and boot mode
@@ -50,6 +50,8 @@ ifndef VERSION
 VERSION := $(shell date +%Y.%m.%d)
 endif
 HOST_OS := $(shell uname -s)
+# Set in MSYS2, Cygwin and Git Bash, whose uname -s is like MSYS_NT-10.0-26100.
+WINDOWS := $(findstring _NT,$(HOST_OS))
 # Vagrant on Windows (make test PROVIDERS=hyperv) needs file:///C:/... URLs.
 FILE_URL := $(if $(findstring _NT,$(HOST_OS)),file:///$(shell cygpath -m "$(CURDIR)"),file://$(CURDIR))
 
@@ -119,6 +121,10 @@ RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
 LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 HYPERV_IMAGE  := output-hyperv/hako-$(NAME)-$(ARCH)-hyperv.qcow2
+# The same when built on Windows: where Packer's hyperv-iso builder leaves it,
+# and its size (disk_size in packer/variables.pkr.hcl).
+HYPERV_DISK      := output-hyperv/build/Virtual Hard Disks/hako-$(NAME)-$(ARCH)-hyperv.vhdx
+HYPERV_DISK_SIZE := 64G
 WSL2_IMAGE    := output-wsl2/hako-$(NAME)-$(ARCH).wsl
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
@@ -132,8 +138,31 @@ PACKER_VARS := -var box_version=$(VERSION) -var arch=$(ARCH) \
 
 all: build test
 
+# On Windows, Packer builds the hyperv box on Hyper-V itself, from a template
+# with its own plugin. The other VM boxes need QEMU with HVF or KVM.
+WINDOWS_VM := $(and $(WINDOWS),$(VM_PROVIDERS))
+ifneq ($(WINDOWS_VM),)
+PACKER_DIR := packer/hyperv-iso
+# Prints the switch and address of the build VM (HYPERV_SWITCH, HYPERV_ADDRESS).
+HYPERV_NETWORK := powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ../scripts/hyperv-network.ps1
+else
+PACKER_DIR := packer
+endif
+
 # Fail early, naming every missing tool, instead of minutes into a build.
 # Packer needs an ISO tool for the cloud-init seed CD.
+ifneq ($(WINDOWS_VM),)
+preflight:
+	@case " $(VM_PROVIDERS) " in *" libvirt "*|*" virtualbox "*) \
+	  echo "on Windows, only the hyperv and wsl2 boxes can be built" >&2; exit 1;; esac
+	@missing=; \
+	for c in packer qemu-img cygpath shasum jq curl; do \
+	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
+	command -v xorriso >/dev/null || command -v mkisofs >/dev/null || missing="$$missing xorriso"; \
+	if [ -n "$$missing" ]; then \
+	  echo "missing:$$missing (PROVIDERS=hyperv scripts/doctor says how to install them)" >&2; exit 1; fi
+	@$(HYPERV_NETWORK) >/dev/null
+else
 preflight:
 	@missing=; \
 	for c in $(if $(VM_PROVIDERS),packer $(QEMU_BINARY) qemu-img) $(if $(filter wsl2,$(PROVIDERS)),shasum) jq curl; do \
@@ -150,9 +179,10 @@ preflight:
 	fi
 	@case " $(PROVIDERS) $(HOST_OS) " in *" wsl2 "*" Darwin "*) \
 	  echo "the wsl2 box is built on Linux or Windows" >&2; exit 1;; esac
+endif
 
 init: preflight
-	$(if $(VM_PROVIDERS),cd packer && packer init .)
+	$(if $(VM_PROVIDERS),cd $(PACKER_DIR) && packer init .)
 
 build: init $(addprefix build-,$(PROVIDERS))
 
@@ -172,6 +202,28 @@ build-virtualbox: $(LIBVIRT_IMAGE)
 	cd packer && packer build -force -only=hako.virtualbox-ovf.virtualbox $(PACKER_VARS) \
 	  -var cloud_image_url=unused -var cloud_image_checksum=none .
 
+ifneq ($(WINDOWS_VM),)
+# Hyper-V (amd64) on Windows: boot the cloud image on Hyper-V and run the
+# scripts of both the libvirt and the hyperv build in it. No libvirt image is
+# made or needed. Everything is written under output-hyperv/.
+# Packer converts the seed's paths with cygpath for the ISO tool. In Cygwin that
+# tool can be MSYS2's, whose /tmp is another one, so it must find both together.
+build-hyperv:
+	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
+	else set -- $$(scripts/cloud-image.sh $(ARCH)) || exit 1; fi; \
+	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
+	[ -f "$$file" ] || { echo "pass CLOUD_IMAGE_CHECKSUM=sha256:... with CLOUD_IMAGE_URL" >&2; exit 1; }; \
+	../scripts/hyperv-disk.sh "$$file" $(HYPERV_DISK_SIZE) output-hyperv/source.vhdx && \
+	$(HYPERV_NETWORK) > output-hyperv/network.pkrvars.json && \
+	cat output-hyperv/network.pkrvars.json && \
+	iso=$$(command -v xorriso || command -v mkisofs) && \
+	cd $(PACKER_DIR) && PATH="$${iso%/*}:$$PATH" packer build -force -var box_version=$(VERSION) -var cloud_image_url="$$1" \
+	  -var source_disk=../../output-hyperv/source.vhdx \
+	  -var-file=../../output-hyperv/network.pkrvars.json .
+	../scripts/make-hyperv-box.sh "$(HYPERV_DISK)" $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
+	rm -f output-hyperv/source.vhdx
+else
 # Hyper-V (amd64): boot a copy of the finished libvirt image under QEMU, add
 # the guest daemons and boot drivers, and package it with a VHDX. Built on
 # the same hosts as the libvirt box; make test PROVIDERS=hyperv needs Windows.
@@ -184,6 +236,7 @@ build-hyperv: $(LIBVIRT_IMAGE)
 	  -var base_image=$(LIBVIRT_IMAGE) \
 	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
 	../scripts/make-hyperv-box.sh $(HYPERV_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
+endif
 
 # WSL2: set up the latest stage3 in a chroot and pack it (as root, through
 # sudo on Linux or a WSL distro on Windows; see ../scripts/wsl2-rootfs.sh).

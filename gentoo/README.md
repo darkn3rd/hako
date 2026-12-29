@@ -310,8 +310,8 @@ is about 1.1 GB.
 ## Hyper-V
 
 `make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
-libvirt image; [the main README](../README.md#hyper-v) describes how it is
-built and used. Three things are particular to Gentoo:
+libvirt image, or on Windows from the cloud image itself;
+[the main README](../README.md#hyper-v) describes how it is built and used. Three things are particular to Gentoo:
 
 - **The kernel stays.** `gentoo-kernel` already has the Hyper-V drivers and
   `cifs` as modules, so unlike the VirtualBox box this one needs no other
@@ -329,6 +329,10 @@ Tested on Windows Server 2025 (Core i5-7300U, Vagrant 2.4.9), with boxes built
 on Linux and on an Intel Mac: `make test` passes, with a boot of about 8 s on
 an idle host. The `hyperv-uefi` and `hyperv-smb` fixtures pass with the
 Linux-built box (2026-12-26).
+
+Built on that same Windows machine too, from MSYS2 and from Cygwin: `make build
+test` passes in both, in about 15 minutes, on an internal switch with NAT
+(2026-12-29).
 
 ### Hyper-V challenges
 
