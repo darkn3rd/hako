@@ -15,6 +15,8 @@
 # arm64 and amd64, each built natively (never emulated) from Debian's
 # "generic" cloud image for that architecture.
 
+include ../scripts/require-sh.mk
+
 OS         := debian
 OS_VERSION := 13
 NAME       := $(OS)-$(OS_VERSION)

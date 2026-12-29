@@ -20,6 +20,8 @@
 # from the finished libvirt image, with the prebuilt dist-kernel and the
 # Guest Additions from Portage (see README.md, "VirtualBox").
 
+include ../scripts/require-sh.mk
+
 OS         := gentoo
 NAME       := $(OS)
 BOX        := hako/$(NAME)

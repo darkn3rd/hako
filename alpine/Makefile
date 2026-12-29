@@ -13,6 +13,8 @@
 # arm64 and amd64, each built natively (never emulated) from Alpine's
 # cloud-init image for that architecture.
 
+include ../scripts/require-sh.mk
+
 OS         := alpine
 OS_VERSION := 3.24
 NAME       := $(OS)-$(OS_VERSION)

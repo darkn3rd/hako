@@ -18,6 +18,8 @@
 # x86-64-v3 (Haswell or newer, with AVX2), like RHEL 10; X86_LEVEL=v2 builds
 # it from AlmaLinux's x86-64-v2 image instead, for older x86 CPUs.
 
+include ../scripts/require-sh.mk
+
 OS         := almalinux
 OS_VERSION := 10
 NAME       := $(OS)-$(OS_VERSION)

@@ -190,6 +190,23 @@ hashicorp/tap/packer`), QEMU (Homebrew), VirtualBox 7.1+ for the VirtualBox
 box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 `mise run deps` installs them (see below).
 
+### Building on Windows
+
+Of the boxes, only the [WSL2 one](#wsl2) is built on Windows itself. `make`
+needs a Unix shell there, with the tools on its `PATH`:
+
+- **Git Bash** sees the Windows `PATH`, so tools installed for Windows work,
+  for example with `choco install make jq gh`. `shasum` comes with Git.
+- **MSYS2** ignores most of the Windows `PATH`, so install the tools there:
+  `pacman -S make jq perl`. For `make publish`, which needs `gh`, use Git Bash,
+  or set `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
+- **PowerShell** has no Unix shell on its `PATH`, and `make` stops with a
+  message that says so. Go through Git Bash instead, in the distro's directory:
+
+  ```powershell
+  & "C:\Program Files\Git\bin\bash.exe" -lc "make build test PROVIDERS=wsl2"
+  ```
+
 ### Setting up with mise
 
 Each distro directory has its own `mise.toml` (there is none at the repo
@@ -1340,7 +1357,8 @@ scripts/               shared by every distro: catalog.sh and release-notes.sh
                        Hyper-V box's
                        hyperv-guest.sh, make-hyperv-box.sh and
                        hyperv-test-lib.sh, and the WSL2 box's
-                       wsl2-rootfs.sh and make-wsl2-box.sh
+                       wsl2-rootfs.sh and make-wsl2-box.sh; and
+                       require-sh.mk, included by every Makefile
 third_party/moby/      Moby's check-config.sh, run by every test script
 
 Inside each distro directory:

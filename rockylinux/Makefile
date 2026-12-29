@@ -17,6 +17,8 @@
 # GenericCloud Base image for that architecture. Rocky 10's x86_64 build
 # needs an x86-64-v3 CPU (Haswell or newer, with AVX2).
 
+include ../scripts/require-sh.mk
+
 OS         := rockylinux
 OS_VERSION := 10
 NAME       := $(OS)-$(OS_VERSION)
