@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Import a WSL2 box as a throwaway WSL distro and check it, then remove it.
-# Runs on Windows, in an MSYS2 or Git Bash shell. It calls wsl.exe itself:
-# the vagrant-wsl2 provider that will use the box is still being written.
+# Runs on Windows, in an MSYS2 or Git Bash shell. It calls wsl.exe itself, so
+# it needs neither Vagrant nor the vagrant-wsl2 plugin.
 #
 #   scripts/test-wsl2.sh BOX_FILE VERSION ARCH
 #

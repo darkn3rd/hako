@@ -453,9 +453,27 @@ What a provider can count on in the image:
   `127.0.0.1`. Host keys are made on the first start of each distro.
 
 **Using it.** Vagrant needs the
-[vagrant-wsl2](https://github.com/darkn3rd/vagrant-wsl2) plugin, which is
-still being written. The image also works without Vagrant (WSL 2.4.4 or
-later), from `output-wsl2/` after a build:
+[vagrant-wsl2](https://github.com/darkn3rd/vagrant-wsl2) plugin:
+
+```powershell
+vagrant plugin install vagrant-wsl2
+```
+
+Until the box is published, add the one you built, from `gentoo/`:
+
+```powershell
+vagrant box add --name hako/gentoo boxes/gentoo-<version>-wsl2-amd64.box
+```
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "hako/gentoo"
+  config.vm.provider :wsl2
+end
+```
+
+The image also works without Vagrant (WSL 2.4.4 or later), from
+`output-wsl2/` after a build:
 
 ```powershell
 wsl --install --from-file hako-gentoo-amd64.wsl
@@ -503,8 +521,8 @@ current directory, and an unrelated one in a parent of the repository would
 break the run.
 
 The WSL2 box can only be tested on Windows too, in an MSYS2 or Git Bash shell,
-which doesn't have to be elevated: `make test PROVIDERS=wsl2`. Until
-vagrant-wsl2 exists, `scripts/test-wsl2.sh` calls `wsl.exe` itself. It imports
+which doesn't have to be elevated: `make test PROVIDERS=wsl2`. It doesn't use
+Vagrant: `scripts/test-wsl2.sh` calls `wsl.exe` itself. It imports
 the box as a distro named `hako-test-gentoo-<number>`, checks it and removes
 it, and leaves other distros alone.
 
@@ -1309,7 +1327,7 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    (free for public boxes), with provider URLs pointing at the GitHub
    release assets, so `config.vm.box = "hako/ubuntu-26.04"` works without
    `box_url`.
-5. **WSL2: publish the Gentoo box**, once the vagrant-wsl2 plugin can use it.
+5. **WSL2: publish the Gentoo box.**
 6. **Later providers:** `parallels`, `vmware_desktop`, `utm`.
 
 ## License
