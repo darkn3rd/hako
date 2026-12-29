@@ -21,6 +21,7 @@
 #               with vagrant-vz and vfkit) or none (the default)
 #   HYPERV      optional (PROVIDERS=hyperv builds a Hyper-V box, amd64 only)
 #               or none (the default)
+#   WSL2        optional (PROVIDERS=wsl2 builds a WSL2 box) or none (the default)
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
 # make build: PROVIDERS=libvirt skips VirtualBox. VARIANT=docker makes the vz
@@ -150,6 +151,14 @@ install_hint() {
   case " $MISE_TOOLS " in
     *" $1 "*) if have mise && [ -f mise.toml ]; then echo "mise install"; return; fi ;;
   esac
+  # Commands whose package has another name.
+  case "$PKG:$1" in
+    apt:xz)     set -- xz-utils ;;
+    dnf:shasum) set -- perl-Digest-SHA ;;
+    *:shasum)   set -- perl ;;
+    *:unshare)  set -- util-linux ;;
+    *:chroot)   set -- coreutils ;;
+  esac
   local q_sys q_apt q_dnf fw_apt fw_pac fw_dnf
   if [ "$HOST_ARCH" = arm64 ]; then
     q_sys=qemu-system-aarch64 q_apt=qemu-system-arm q_dnf=qemu-system-aarch64
@@ -226,6 +235,9 @@ check_platform() {
       fix "build inside WSL2 on Windows 11 with nested virtualization (/dev/kvm), then run this check there"
       if [ "${HYPERV:-none}" != none ]; then
         note "Windows is where the Hyper-V box is tested: copy it into boxes/, then make test PROVIDERS=hyperv"
+      fi
+      if [ "${WSL2:-none}" != none ]; then
+        note "the WSL2 box does build here: PROVIDERS=wsl2 mise run doctor"
       fi
       return 1 ;;
     other)
@@ -496,6 +508,39 @@ check_hyperv() {
   fi
 }
 
+# The wsl2 box needs no VM, Packer or QEMU, so PROVIDERS=wsl2 on its own runs
+# this instead of all the checks for the VM boxes. It is the one box that
+# also builds on native Windows. The arguments are the commands to look for
+# that no other check has covered. Only checked when PROVIDERS asks for it.
+check_wsl2() {
+  local c
+  case " ${PROVIDERS:-} " in *" wsl2 "*) ;; *) return ;; esac
+  section "WSL2"
+  [ "${WSL2:-none}" != none ] || { fail "$BOX has no WSL2 box"; return; }
+  ok "$PLATFORM"
+  case $HOST_OS in
+    windows)
+      # --exec runs it without a shell; -u root is how the build runs.
+      # shellcheck disable=SC2086  # one optional argument pair
+      if [ "$(MSYS2_ARG_CONV_EXCL='*' wsl.exe ${WSL_BUILD_DISTRO:+-d $WSL_BUILD_DISTRO} -u root --exec \
+              bash -c 'type unshare chroot tar xz gzip >/dev/null && echo ok' </dev/null 2>/dev/null | tr -d '\r\0')" = ok ]; then
+        ok "WSL distro to build in: ${WSL_BUILD_DISTRO:-the default one}"
+      else
+        fail "${WSL_BUILD_DISTRO:-the default WSL distro} can't run the build (bash, unshare, chroot, tar, xz and gzip)"
+        fix "wsl --install -d Ubuntu, then WSL_BUILD_DISTRO=Ubuntu make build PROVIDERS=wsl2"
+      fi ;;
+    linux)
+      for c in unshare chroot xz gzip sudo; do
+        if have "$c"; then ok "$c"; else fail "$c not found"; fix "$(install_hint "$c")"; fi
+      done
+      note "make test PROVIDERS=wsl2 needs Windows with WSL2" ;;
+    *) fail "a WSL2 box is built on Linux or Windows"; return ;;
+  esac
+  for c in "$@"; do
+    if have "$c"; then ok "$c"; else fail "$c not found"; fix "$(install_hint "$c")"; fi
+  done
+}
+
 # On Linux, KVM must not hold VT-x while it is idle, or VirtualBox VMs
 # cannot start (see deps_kvm_for_virtualbox in install-deps-lib.sh).
 check_kvm_for_virtualbox() {
@@ -541,15 +586,22 @@ check_disk() {
 doctor_main() {
   printf 'Checking this machine for building and testing %s (%s/)\n' "$BOX" "$DISTRO"
   detect_platform
-  if check_platform; then
+  if [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
+    check_wsl2 make jq curl shasum
+    check_publish
+    check_disk
+  elif check_platform; then
     check_virtualization
     check_build_tools
     check_vagrant
     check_virtualbox
     check_vz
     check_hyperv
+    check_wsl2 shasum
     check_publish
     check_disk
+  else
+    check_wsl2 make jq curl shasum
   fi
   echo ""
   # mise run deps installs everything the platform hints below name.

@@ -5,6 +5,7 @@
 #   make build                      # boxes into boxes/: libvirt and virtualbox
 #   make build PROVIDERS=libvirt    # just one provider
 #   make build PROVIDERS=hyperv     # the Hyper-V box (amd64 only)
+#   make build PROVIDERS=wsl2       # the WSL2 box (on Linux, or Windows with WSL)
 #   make test                       # vagrant up each box from a local catalog
 #   make fixtures                   # example Vagrantfiles per provider and boot mode
 #   make fixtures-test              # boot each one that this machine can run
@@ -25,6 +26,7 @@ BOX        := hako/$(NAME)
 REPO       := darkn3rd/hako
 # Completes "built from ..." in the release notes.
 IMAGE_SOURCE := the weekly Gentoo cloud-init disk image
+WSL2_SOURCE  := the weekly Gentoo stage3 (systemd)
 # Both providers on a Mac; on Linux, virtualbox only when VirtualBox is
 # installed (KVM is the usual hypervisor there).
 ifeq ($(shell uname -s),Darwin)
@@ -50,9 +52,12 @@ FILE_URL := $(if $(findstring _NT,$(HOST_OS)),file:///$(shell cygpath -m "$(CURD
 ifneq ($(filter-out arm64 amd64,$(ARCH)),)
 $(error unsupported ARCH $(ARCH); use arm64 or amd64)
 endif
-ifneq ($(filter-out libvirt virtualbox hyperv,$(PROVIDERS)),)
-$(error unknown PROVIDERS $(filter-out libvirt virtualbox hyperv,$(PROVIDERS)); use libvirt, virtualbox and/or hyperv)
+ifneq ($(filter-out libvirt virtualbox hyperv wsl2,$(PROVIDERS)),)
+$(error unknown PROVIDERS $(filter-out libvirt virtualbox hyperv wsl2,$(PROVIDERS)); use libvirt, virtualbox, hyperv and/or wsl2)
 endif
+# The providers whose boxes Packer builds in a VM. The wsl2 box is a root
+# filesystem without a kernel or disk, and needs neither Packer nor QEMU.
+VM_PROVIDERS := $(filter-out wsl2,$(PROVIDERS))
 ifneq ($(filter hyperv,$(PROVIDERS)),)
 ifneq ($(ARCH),amd64)
 $(error the hyperv box is amd64 only, and boxes are never emulated: build it on an amd64 host)
@@ -99,6 +104,10 @@ endif
 CLOUD_IMAGE_URL      ?=
 CLOUD_IMAGE_CHECKSUM ?=
 
+# The same for the stage3 tarball of the wsl2 box (scripts/stage3.sh).
+STAGE3_URL      ?=
+STAGE3_CHECKSUM ?=
+
 CATALOG       := ../$(NAME).json
 LOCAL_CATALOG := boxes/$(NAME).local.json
 TAG           := $(NAME)-v$(VERSION)
@@ -106,6 +115,7 @@ RELEASE_URL   := https://github.com/$(REPO)/releases/download/$(TAG)
 box_file       = boxes/$(NAME)-$(VERSION)-$(1)-$(ARCH).box
 LIBVIRT_IMAGE := output-libvirt/hako-$(NAME)-$(ARCH).qcow2
 HYPERV_IMAGE  := output-hyperv/hako-$(NAME)-$(ARCH)-hyperv.qcow2
+WSL2_IMAGE    := output-wsl2/hako-$(NAME)-$(ARCH).wsl
 # GitHub release assets must be under 2 GiB.
 MAX_ASSET     := 2147483648
 
@@ -113,7 +123,7 @@ PACKER_VARS := -var box_version=$(VERSION) -var arch=$(ARCH) \
                -var accelerator=$(ACCEL) -var qemu_share_dir=$(QEMU_SHARE) \
                $(if $(EFI_CODE),-var efi_code=$(EFI_CODE)) $(if $(EFI_VARS),-var efi_vars=$(EFI_VARS))
 
-.PHONY: all preflight init build build-libvirt build-virtualbox build-hyperv test local-catalog catalog check-size publish clean \
+.PHONY: all preflight init build build-libvirt build-virtualbox build-hyperv build-wsl2 test local-catalog catalog check-size publish clean \
         fixtures fixtures-test fixtures-list fixtures-env
 
 all: build test
@@ -122,21 +132,23 @@ all: build test
 # Packer needs an ISO tool for the cloud-init seed CD.
 preflight:
 	@missing=; \
-	for c in packer $(QEMU_BINARY) qemu-img jq curl; do \
+	for c in $(if $(VM_PROVIDERS),packer $(QEMU_BINARY) qemu-img) $(if $(filter wsl2,$(PROVIDERS)),shasum) jq curl; do \
 	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
-	command -v xorriso >/dev/null || command -v mkisofs >/dev/null || \
+	[ -z "$(VM_PROVIDERS)" ] || command -v xorriso >/dev/null || command -v mkisofs >/dev/null || \
 	  command -v hdiutil >/dev/null || missing="$$missing xorriso"; \
 	case " $(PROVIDERS) " in *" virtualbox "*) \
 	  command -v VBoxManage >/dev/null || missing="$$missing VBoxManage";; esac; \
 	if [ -n "$$missing" ]; then echo "missing:$$missing" >&2; exit 1; fi
-	@if [ "$(HOST_OS)" != Darwin ]; then \
+	@if [ -n "$(VM_PROVIDERS)" ] && [ "$(HOST_OS)" != Darwin ]; then \
 	  [ -n "$(EFI_CODE)" ] && [ -f "$(EFI_CODE)" ] && [ -f "$(EFI_VARS)" ] || \
 	    { echo "no UEFI firmware found for $(ARCH); install ovmf/qemu-efi-aarch64 (Debian/Ubuntu), edk2-ovmf/edk2-aarch64 (Arch/Fedora) or pass EFI_CODE= EFI_VARS=" >&2; exit 1; }; \
 	  [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "no access to /dev/kvm (add yourself to the kvm group)" >&2; exit 1; }; \
 	fi
+	@case " $(PROVIDERS) $(HOST_OS) " in *" wsl2 "*" Darwin "*) \
+	  echo "the wsl2 box is built on Linux or Windows" >&2; exit 1;; esac
 
 init: preflight
-	cd packer && packer init .
+	$(if $(VM_PROVIDERS),cd packer && packer init .)
 
 build: init $(addprefix build-,$(PROVIDERS))
 
@@ -168,6 +180,22 @@ build-hyperv: $(LIBVIRT_IMAGE)
 	  -var base_checksum=sha256:$$(shasum -a 256 ../$(LIBVIRT_IMAGE) | cut -d' ' -f1) .
 	../scripts/make-hyperv-box.sh $(HYPERV_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
 
+# WSL2: set up the latest stage3 in a chroot and pack it (as root, through
+# sudo on Linux or a WSL distro on Windows; see ../scripts/wsl2-rootfs.sh).
+build-wsl2:
+	@if [ -n "$(STAGE3_URL)" ]; then set -- "$(STAGE3_URL)" "$(STAGE3_CHECKSUM)"; \
+	  [ -n "$$2" ] || { echo "STAGE3_URL needs STAGE3_CHECKSUM=sha256:..." >&2; exit 1; }; \
+	else set -- $$(scripts/stage3.sh $(ARCH)); [ -n "$$2" ] || exit 1; fi; \
+	echo "stage3: $$1"; \
+	mkdir -p output-wsl2; \
+	tarball=output-wsl2/$$(basename "$$1"); \
+	sum_ok() { echo "$${2#sha256:}  $$tarball" | shasum -a 256 -c - >/dev/null 2>&1; }; \
+	sum_ok "$$@" || curl -fL --retry 3 -o "$$tarball" "$$1" || exit 1; \
+	sum_ok "$$@" || { echo "sha256 mismatch: $$tarball" >&2; exit 1; }; \
+	HAKO_VERSION=$(VERSION) HAKO_IMAGE="$$1" ../scripts/wsl2-rootfs.sh "$$tarball" \
+	  scripts/wsl2.sh $(WSL2_IMAGE) files/wsl2/* files/hako-ssh-hostkeys.service
+	../scripts/make-wsl2-box.sh $(WSL2_IMAGE) $(ARCH) vagrantfiles/box.rb $(call box_file,wsl2)
+
 $(LIBVIRT_IMAGE):
 	$(MAKE) build-libvirt
 
@@ -178,7 +206,9 @@ local-catalog:
 	  $(call box_file,$(p)) $(FILE_URL)/$(call box_file,$(p)) &&) true
 
 test: local-catalog
-	@$(foreach p,$(PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
+	@$(if $(filter wsl2,$(PROVIDERS)),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
+	  scripts/test-wsl2.sh $(call box_file,wsl2) $(VERSION) $(ARCH) &&) true
+	@$(foreach p,$(VM_PROVIDERS),MAX_BOOT=$(MAX_BOOT) DOCKER_TEST=$(DOCKER_TEST) \
 	  LIBVIRT_VAGRANT=$(LIBVIRT_VAGRANT) scripts/test-box.sh $(p) \
 	  $(FILE_URL)/$(LOCAL_CATALOG) $(VERSION) &&) true
 
@@ -236,10 +266,10 @@ publish: check-size
 	  gh release create $(TAG) --repo $(REPO) --title "$(BOX) $(VERSION)" --notes ""
 	gh release upload $(TAG) --repo $(REPO) --clobber $(foreach p,$(PROVIDERS),$(call box_file,$(p)))
 	$(MAKE) catalog VERSION=$(VERSION) PROVIDERS="$(PROVIDERS)"
-	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" | \
+	../scripts/release-notes.sh $(REPO) $(TAG) $(BOX) $(VERSION) "$(IMAGE_SOURCE)" "$(WSL2_SOURCE)" | \
 	  gh release edit $(TAG) --repo $(REPO) --notes-file -
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv boxes fixtures
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-hyperv output-wsl2 boxes fixtures
 	rm -f packer-*.log build-*.out
