@@ -7,7 +7,8 @@
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/hako fetch test.XXXXXX") || exit 1
+tmpdir=${TMPDIR:-/tmp}   # ends in / on macOS, and paths are compared below
+work=$(mktemp -d "${tmpdir%/}/hako fetch test.XXXXXX") || exit 1
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 
 sha() { # BITS FILE
