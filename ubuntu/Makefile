@@ -212,7 +212,7 @@ catalog:
 # Every box must exist and be under GitHub's release asset limit.
 check-size:
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done

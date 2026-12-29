@@ -236,7 +236,7 @@ catalog: need-box
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.) size_report turns a byte
+# (stat -c is GNU, -f is BSD; GNU has another -f.) size_report turns a byte
 # count into "362.4 MiB (380042492 bytes), 18% of the 2.0 GiB limit".
 size_report = awk -v n=$(1) -v max=$(MAX_ASSET) ' \
   function h(x, i) { for (i = 1; x >= 1024 && i < 5; i++) x /= 1024; \
@@ -245,7 +245,7 @@ size_report = awk -v n=$(1) -v max=$(MAX_ASSET) ' \
     printf("%s (%d bytes), %.0f%% of the %s limit", h(n), n, 100 * n / max, h(max)) }'
 check-size: need-box
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  report=$$($(call size_report,$$size)); \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f: $$report, over GitHub's limit" >&2; exit 1; fi; \
 	  echo "$$f: $$report"; \
