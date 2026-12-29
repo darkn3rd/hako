@@ -17,10 +17,12 @@ gh = "2"
 [tasks.deps]
 description = "Install what building and testing need on this platform"
 run = ["mise install packer jq gh", "scripts/install-deps"]
+shell = "bash -c"   # on Windows it would be cmd.exe
 
 [tasks.doctor]
 description = "Check this machine can build, test and publish the box"
 run = "scripts/doctor"
+shell = "bash -c"   # on Windows it would be cmd.exe
 
 [tasks.build]
 description = "Build the boxes (make build)"

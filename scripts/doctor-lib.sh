@@ -1,8 +1,8 @@
 # Shared checks for each distro's scripts/doctor (mise run doctor): can this
 # machine build and test that distro's boxes? Read-only: it reports problems and prints the
 # commands that fix them, for the platform it runs on (macOS on Apple
-# Silicon or Intel, Debian/Ubuntu, Arch, Fedora; native Windows and WSL are
-# recognised and told what is and isn't supported).
+# Silicon or Intel, Debian/Ubuntu, Arch, Fedora, and MSYS2 or Cygwin on
+# Windows for the WSL2 box; WSL is recognised too).
 #
 # A distro's scripts/doctor sources its requirements.sh, which sets these,
 # then this file, and calls doctor_main:
@@ -24,15 +24,17 @@
 #   WSL2        optional (PROVIDERS=wsl2 builds a WSL2 box) or none (the default)
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
-# make build: PROVIDERS=libvirt skips VirtualBox. VARIANT=docker makes the vz
-# checks errors instead of warnings.
+# make build: PROVIDERS=libvirt skips VirtualBox. On Windows it is wsl2 by
+# default, where the distro has that box. VARIANT=docker makes the vz checks
+# errors instead of warnings.
 #
 # Exit status is 1 if any check fails; warnings do not fail it.
 #
 # For trying the advice for another platform, DOCTOR_UNAME_S, DOCTOR_UNAME_M
 # and DOCTOR_OS_RELEASE (a file in /etc/os-release format) stand in for
 # uname -s, uname -m and /etc/os-release. Only the platform and the advice
-# change; the tool checks still look at this machine.
+# change; the tool checks still look at this machine. DOCTOR_WINDOWS stands in
+# for what windows_state prints.
 
 set -u -o pipefail
 
@@ -98,7 +100,7 @@ kvm_vendor_module() {
 # --- platform ---------------------------------------------------------------
 
 # Sets HOST_OS (macos|linux|windows|other), HOST_ARCH (arm64|amd64|<uname -m>),
-# PKG (brew|apt|pacman|dnf|zypper|unknown), IS_WSL (0|1), ROSETTA (0|1) and
+# PKG (brew|apt|pacman|dnf|zypper|msys2|cygwin|unknown), IS_WSL (0|1), ROSETTA (0|1) and
 # PLATFORM (a readable label).
 detect_platform() {
   local s m os_release id like
@@ -137,10 +139,100 @@ detect_platform() {
       fi
       ;;
     MINGW*|MSYS*|CYGWIN*|Windows_NT)
-      HOST_OS=windows PLATFORM="Windows ($s, $HOST_ARCH)" ;;
+      HOST_OS=windows PLATFORM="Windows ($s, $HOST_ARCH)"
+      # Git Bash also says MINGW64, but has no pacman.
+      case $s in
+        CYGWIN*) PKG=cygwin ;;
+        MSYS*)   PKG=msys2 ;;
+        MINGW*)  if have pacman; then PKG=msys2; fi ;;
+      esac ;;
     *)
       HOST_OS=other PLATFORM="$s ($HOST_ARCH)" ;;
   esac
+}
+
+# As in the Makefile: on Windows, the box to build is the WSL2 one, where the
+# distro has it. Call it after detect_platform.
+WSL2_BY_DEFAULT=0
+default_providers() {
+  if [ "$HOST_OS" = windows ] && [ "${WSL2:-none}" != none ] && [ -z "$(echo ${PROVIDERS:-})" ]; then
+    PROVIDERS=wsl2 WSL2_BY_DEFAULT=1
+  fi
+}
+
+# Can the WSL distro that make build uses run the build? --exec runs it
+# without a shell; -u root is how the build runs.
+wsl_build_distro_ok() {
+  # shellcheck disable=SC2086  # one optional argument pair
+  [ "$(MSYS2_ARG_CONV_EXCL='*' wsl.exe ${WSL_BUILD_DISTRO:+-d $WSL_BUILD_DISTRO} -u root --exec \
+      bash -c 'type unshare chroot tar xz gzip >/dev/null && echo ok' </dev/null 2>/dev/null | tr -d '\r\0')" = ok ]
+}
+
+# What Windows says about itself, as KEY=VALUE lines: the state of the optional
+# features (1 is on; one that this edition doesn't have is not listed), if a
+# hypervisor runs, if this is Windows Server, and if this user may manage
+# Hyper-V. The feature names are the same on Windows 11 and Windows Server.
+# Get-WindowsOptionalFeature would need an elevated shell; this doesn't.
+windows_state() {
+  if [ -n "${DOCTOR_WINDOWS:-}" ]; then printf '%s\n' "$DOCTOR_WINDOWS"; return; fi
+  # shellcheck disable=SC2016  # PowerShell's variables
+  powershell.exe -NoProfile -NonInteractive -Command '
+    Get-CimInstance Win32_OptionalFeature |
+      Where-Object { $_.Name -in "VirtualMachinePlatform", "Microsoft-Hyper-V", "Microsoft-Hyper-V-Management-PowerShell" } |
+      ForEach-Object { "$($_.Name)=$($_.InstallState)" }
+    "hypervisor=$((Get-CimInstance Win32_ComputerSystem).HypervisorPresent)"
+    "server=$((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1)"
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    "hyperv_user=$($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+      $me.IsInRole([Security.Principal.SecurityIdentifier]"S-1-5-32-578"))"
+  ' </dev/null 2>/dev/null | tr -d '\r'
+}
+
+# check_windows_features wsl2|hyperv: is what that box needs turned on?
+check_windows_features() {
+  local state restart="then restart Windows"
+  section "Windows features"
+  state=$(windows_state)
+  has() { printf '%s\n' "$state" | grep -xF "$1" >/dev/null; }
+  if ! printf '%s\n' "$state" | grep '^hypervisor=' >/dev/null; then
+    warn "could not ask Windows which features are on"
+    return
+  fi
+  if [ "$1" = wsl2 ]; then
+    if has VirtualMachinePlatform=1; then ok "Virtual Machine Platform is on (WSL2 needs it)"
+    else
+      fail "Virtual Machine Platform is off (WSL2 needs it)"
+      fix "wsl --install --no-distribution   # in an elevated PowerShell, $restart"
+    fi
+  elif has Microsoft-Hyper-V=1; then
+    ok "Hyper-V is on"
+    if has Microsoft-Hyper-V-Management-PowerShell=1; then ok "Hyper-V's PowerShell module (Vagrant needs it)"
+    else
+      fail "Hyper-V's PowerShell module is off (Vagrant needs it)"
+      fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V-Management-PowerShell   # in an elevated PowerShell"
+    fi
+    if has hyperv_user=True; then ok "this shell may manage Hyper-V"
+    else
+      fail "this shell may not manage Hyper-V"
+      fix "use an elevated shell, or join the Hyper-V Administrators group and sign in again"
+    fi
+  elif printf '%s\n' "$state" | grep '^Microsoft-Hyper-V=' >/dev/null; then
+    fail "Hyper-V is off"
+    if has server=True; then fix "Install-WindowsFeature Hyper-V -IncludeManagementTools   # in an elevated PowerShell, $restart"
+    else fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V   # in an elevated PowerShell, $restart"; fi
+  else
+    fail "this edition of Windows doesn't have Hyper-V (Home doesn't; Pro, Enterprise, Education and Server do)"
+  fi
+  if has hypervisor=True; then ok "the Windows hypervisor is running"
+  else
+    fail "the Windows hypervisor is not running"
+    fix "restart Windows if a feature was just turned on; else turn on VT-x/AMD-V in the firmware settings, or run: bcdedit /set hypervisorlaunchtype auto   # elevated, $restart"
+  fi
+}
+
+# The package that has a command, in MSYS2 and Cygwin.
+windows_package() {
+  case $1 in shasum) echo perl ;; ssh) echo openssh ;; *) echo "$1" ;; esac
 }
 
 # Tools the distro's mise.toml installs (mise install).
@@ -148,6 +240,15 @@ MISE_TOOLS="packer jq gh"
 
 # The install command for one requirement on this platform.
 install_hint() {
+  # The tools in mise.toml are Windows programs there; make needs the shell's.
+  case "$PKG:$1" in
+    msys2:gh|cygwin:gh) echo "choco install gh   # in an elevated PowerShell; or winget install GitHub.cli"; return ;;
+    msys2:*)  echo "pacman -S --needed $(windows_package "$1")"; return ;;
+    cygwin:*)
+      if have apt-cyg; then echo "apt-cyg install $(windows_package "$1")"
+      else echo "choco install -y --source=cygwin $(windows_package "$1")   # in an elevated PowerShell"; fi
+      return ;;
+  esac
   case " $MISE_TOOLS " in
     *" $1 "*) if have mise && [ -f mise.toml ]; then echo "mise install"; return; fi ;;
   esac
@@ -231,13 +332,14 @@ check_platform() {
   ok "$PLATFORM"
   case $HOST_OS in
     windows)
-      fail "native Windows is not a supported build host (the builds use HVF on macOS or KVM on Linux)"
-      fix "build inside WSL2 on Windows 11 with nested virtualization (/dev/kvm), then run this check there"
-      if [ "${HYPERV:-none}" != none ]; then
-        note "Windows is where the Hyper-V box is tested: copy it into boxes/, then make test PROVIDERS=hyperv"
-      fi
       if [ "${WSL2:-none}" != none ]; then
-        note "the WSL2 box does build here: PROVIDERS=wsl2 mise run doctor"
+        fail "on Windows, only the WSL2 box of $BOX can be built (PROVIDERS=wsl2, the default here)"
+      else
+        fail "$BOX can't be built on Windows: its builds use HVF on macOS or KVM on Linux"
+      fi
+      fix "for the other boxes: build on macOS or Linux, or in WSL2 on Windows 11 with nested virtualization (/dev/kvm)"
+      if [ "${HYPERV:-none}" != none ]; then
+        note "the Hyper-V box can be tested here: PROVIDERS=hyperv mise run doctor"
       fi
       return 1 ;;
     other)
@@ -520,15 +622,17 @@ check_wsl2() {
   ok "$PLATFORM"
   case $HOST_OS in
     windows)
-      # --exec runs it without a shell; -u root is how the build runs.
-      # shellcheck disable=SC2086  # one optional argument pair
-      if [ "$(MSYS2_ARG_CONV_EXCL='*' wsl.exe ${WSL_BUILD_DISTRO:+-d $WSL_BUILD_DISTRO} -u root --exec \
-              bash -c 'type unshare chroot tar xz gzip >/dev/null && echo ok' </dev/null 2>/dev/null | tr -d '\r\0')" = ok ]; then
+      if [ "$WSL2_BY_DEFAULT" = 1 ]; then
+        note "checking for the WSL2 box, the one that is built on Windows"
+      fi
+      if wsl_build_distro_ok; then
         ok "WSL distro to build in: ${WSL_BUILD_DISTRO:-the default one}"
       else
         fail "${WSL_BUILD_DISTRO:-the default WSL distro} can't run the build (bash, unshare, chroot, tar, xz and gzip)"
         fix "wsl --install -d Ubuntu, then WSL_BUILD_DISTRO=Ubuntu make build PROVIDERS=wsl2"
-      fi ;;
+      fi
+      # make test runs this one, not the ssh of Windows.
+      if [ -x /usr/bin/ssh ]; then ok "ssh"; else fail "/usr/bin/ssh not found (make test uses it)"; fix "$(install_hint ssh)"; fi ;;
     linux)
       for c in unshare chroot xz gzip sudo; do
         if have "$c"; then ok "$c"; else fail "$c not found"; fix "$(install_hint "$c")"; fi
@@ -555,6 +659,24 @@ check_kvm_for_virtualbox() {
       fix "sudo modprobe -r $mod kvm && sudo modprobe $mod   # with no QEMU/libvirt VM running; or reboot" ;;
     *) ;;  # kvm not loaded, or a kernel before 6.12: KVM takes VT-x per VM
   esac
+}
+
+# Hyper-V boxes are made from the libvirt image on macOS or Linux, but only
+# Windows can test them: make test PROVIDERS=hyperv.
+check_hyperv_test() {
+  local c
+  section "Hyper-V"
+  ok "$PLATFORM"
+  if [ "${HYPERV:-none}" = none ]; then fail "$BOX has no Hyper-V box"; return; fi
+  warn "the Hyper-V box can't be built on Windows yet, only tested"
+  note "build it on macOS or Linux (amd64), copy it into boxes/, then make test PROVIDERS=hyperv"
+  for c in make jq vagrant; do
+    if have "$c"; then ok "$c"; else
+      fail "$c not found"
+      if [ "$c" = vagrant ]; then fix "choco install vagrant   # in an elevated PowerShell"; else fix "$(install_hint "$c")"; fi
+    fi
+  done
+  check_windows_features hyperv
 }
 
 check_publish() {
@@ -586,9 +708,14 @@ check_disk() {
 doctor_main() {
   printf 'Checking this machine for building and testing %s (%s/)\n' "$BOX" "$DISTRO"
   detect_platform
+  default_providers
   if [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
     check_wsl2 make jq curl shasum
+    [ "$HOST_OS" != windows ] || check_windows_features wsl2
     check_publish
+    check_disk
+  elif [ "$HOST_OS" = windows ] && [ "$(echo ${PROVIDERS:-})" = hyperv ]; then
+    check_hyperv_test
     check_disk
   elif check_platform; then
     check_virtualization
@@ -605,7 +732,9 @@ doctor_main() {
   fi
   echo ""
   # mise run deps installs everything the platform hints below name.
-  if [ "$ERRORS" -gt 0 ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ]; then
+  # On Windows it does so for the WSL2 box only.
+  if [ "$ERRORS" -gt 0 ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ] &&
+    { [ "$HOST_OS" != windows ] || [ "$(echo ${PROVIDERS:-})" = wsl2 ]; }; then
     FIXES=("mise run deps   # installs what is missing below, for this platform" ${FIXES[@]+"${FIXES[@]}"})
   fi
   if [ ${#FIXES[@]} -gt 0 ]; then
