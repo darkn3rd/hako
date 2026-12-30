@@ -88,10 +88,11 @@ sshd:
   enabled: true
   firewall_profiles: [Domain, Private, Public]
   # Public keys, or files of public keys (relative to this file). They can
-  # log in as ANY administrator of the machine.
+  # log in as ANY administrator of the machine. Make authorized_keys.txt
+  # yourself, or turn off sshd above.
   authorized_keys:
     - authorized_keys.txt
-  # Any sshd_config setting
+  # Any sshd_config setting. The firewall opens the port set here, or 22.
   config:
     PasswordAuthentication: no
     PubkeyAuthentication: yes

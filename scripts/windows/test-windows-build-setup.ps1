@@ -105,7 +105,53 @@ last: don't
     $env:USERPROFILE = $realProfile
     Assert-Equal ([IO.File]::ReadAllText("$tmp\vars\.gitconfig").Contains(
         "name = $env:USERNAME")) $true 'variables in git.config'
-  } else { Write-Host 'skip  variables in git.config: no git' }
+
+    $v.git.config = [ordered]@{ hako = [ordered]@{
+        star = '*'; editor = '"C:\a b\ed.exe" --wait'; path = 'C:\a\\b\'
+        quote = "it's `$HOME"; name = "Jos$([char]0xe9)" } }
+    $env:USERPROFILE = "$tmp\vars"
+    $script:Results = @()
+    Set-GitConfig $v
+    Assert-Equal (Get-LastStatus) 'changed' 'odd values in git.config'
+    Set-GitConfig $v
+    Assert-Equal (Get-LastStatus) 'ok' 'and they read back the same'
+
+    Write-Host '== Clone'
+    $from = "$tmp\from"
+    # Outside its shell, git finds the DLLs of its helpers in PATH
+    $realPath = $env:Path
+    $env:Path = "$(Split-Path $git);$env:Path"
+    [void](Get-NativeOutput { & $git init -q $from })
+    [void](Get-NativeOutput { & $git -C $from -c user.name=t -c user.email=t@t `
+          commit -q --allow-empty -m t })
+    # A bundle, because Cygwin's git fails to hard-link a local clone
+    [void](Get-NativeOutput { & $git -C $from bundle create t.bundle --all })
+    $env:Path = $realPath
+    $v.repo.url = "$from\t.bundle".Replace('\', '/')
+    $v.repo.path = "$tmp\to"
+    # The git of MSYS2 or Cygwin only clones in its own shell
+    foreach ($name in 'msys2', 'cygwin') {
+      $root = $v.posix_env[$name].root
+      $v.posix_env[$name].enabled = $git.StartsWith("$root\")
+    }
+    [void](New-Item -ItemType Directory "$tmp\to\.git")
+    Copy-Repo $v
+    Assert-Equal (Get-LastStatus) 'failed' 'half a repository is not ok'
+    [IO.Directory]::Delete("$tmp\to\.git")
+    [void](New-Item -ItemType Directory "$tmp\to.hako-partial\.git")
+    Copy-Repo $v
+    Assert-Equal (Get-LastStatus) 'changed' 'starts an interrupted clone again'
+    Assert-Equal (Test-Path "$tmp\to.hako-partial") $false 'and cleans up'
+    Copy-Repo $v
+    Assert-Equal (Get-LastStatus) 'ok' 'a second time changes nothing'
+    $env:USERPROFILE = $realProfile
+  } else { Write-Host 'skip  git.config and clone: no git' }
+  $k = Expand-Value (Get-DefaultConfig)
+  Assert-Equal (Get-SshCommand $k) '' 'ssh finds a key with the usual name'
+  $k.ssh_key.path = "$env:USERPROFILE\.ssh\id_ed25519"
+  Assert-Equal (Get-SshCommand $k) '' 'also if the configuration names it'
+  $k.ssh_key.path = 'C:\a b\key'
+  Assert-Equal (Get-SshCommand $k) "ssh -i 'C:/a b/key'" 'any other is named'
   $bad = [ordered]@{
     "accounts:`n  - '{{ nobody }}'" = "*'accounts': unknown variable*"
     "sshd:`n  config:`n    Banner: x{{ hom }}" = "*'sshd.config.Banner': unkn*"
@@ -117,12 +163,19 @@ last: don't
     "accounts: ['a b']" = '*one ''- value'' per line*'
     "accounts:`n  - a/b" = '*bad account name*'
     "posix_env:`n  msys2:`n    share:`n      paths: [..\x]" = '*below home*'
-    "sshd:`n  authorized_keys: nope.txt" = '*no such file*'
+    "sshd:`n  enabled: true`n  authorized_keys: nope.txt" = '*no such file*'
+    "sshd:`n  enabled: true`n  firewall_profiles: []" = '*at least one*'
+    "sshd:`n  config:`n    Port: 70000" = '*one port number*'
   }
   foreach ($text in $bad.Keys) {
     [IO.File]::WriteAllText("$tmp\bad.yaml", $text)
     Assert-Throws { Read-Config "$tmp\bad.yaml" } $bad[$text] 'rejected'
   }
+
+  [IO.File]::WriteAllText("$tmp\off.yaml",
+    "sshd:`n  enabled: false`n  authorized_keys: nope.txt")
+  Assert-Equal (Read-Config "$tmp\off.yaml").sshd.authorized_keys.Count 0 `
+    'without sshd, a missing file of keys is fine'
 
   [IO.File]::WriteAllLines("$tmp\vars.yaml", [string[]]@(
       'accounts:'
@@ -153,6 +206,87 @@ last: don't
   Assert-Equal $hand.posix_env.msys2.root 'C:\Users\other\m' `
     'an account that starts the setup itself gets its own'
   Assert-Equal ($hand.accounts -join ',') $realUser 'but the same accounts'
+
+  Write-Host '== Steps'
+  $script:Results = @()
+  $script:RebootNeeded = $true
+  Invoke-Step 'waits for a restart too' { $false } {
+    $script:RebootNeeded = $true
+  }
+  Assert-Equal (Get-LastStatus) 'changed' 'a second step may ask for a restart'
+  Invoke-Step 'did nothing' { $false } { }
+  Assert-Equal (Get-LastStatus) 'failed' 'one that did not ask is still tested'
+  Assert-Equal $script:RebootNeeded $true 'the restart is not forgotten'
+  $script:RebootNeeded = $false
+
+  Write-Host '== Permissions and accounts'
+  $lock = "$tmp\lock"
+  [void](New-Item -ItemType Directory $lock)
+  icacls.exe $lock /grant '*S-1-5-32-545:(OI)(CI)F' /Q | Out-Null
+  Assert-Equal (Test-AdminsOnly $lock) $false 'open to users'
+  Set-AdminsOnly $lock
+  $sids = (Get-Acl -LiteralPath $lock).GetAccessRules($true, $true,
+    [Security.Principal.SecurityIdentifier]).IdentityReference.Value |
+    Sort-Object
+  Assert-Equal ($sids -join ',') 'S-1-5-18,S-1-5-32-544' 'closed, and no more'
+  icacls.exe $lock /reset /Q | Out-Null
+  $sids = @(Get-AdminSids | Where-Object { $_ -match '^S-1-' })
+  Assert-Equal ($sids.Count -gt 0) $true 'finds the administrators'
+
+  # Only what it would close: closed for real, these tests couldn't get in
+  $realState = $StateDir
+  $realLock = ${function:Set-AdminsOnly}
+  $script:Closed = @()
+  function icacls.exe { $global:LASTEXITCODE = 0 }
+  function Set-AdminsOnly([string]$Path) { $script:Closed += $Path }
+  $StateDir = "$tmp\state\setup"
+  Initialize-StateDir
+  Assert-Equal ($script:Closed -join ',') "$tmp\state,$tmp\state\setup" `
+    'closes the parent as well'
+  [IO.Directory]::Delete($StateDir)
+  [void](New-Item -ItemType Junction -Path $StateDir -Target $lock)
+  Assert-Throws { Initialize-StateDir } "*wasn't made by an admin*" 'a link'
+  Remove-Item Function:icacls.exe
+  ${function:Set-AdminsOnly} = $realLock
+  $StateDir = $realState
+
+  Assert-Equal (Get-ChocoListOptions '1.4.0') '--local-only' 'Chocolatey 1'
+  Assert-Equal (Get-ChocoListOptions '2.6.0') '' 'Chocolatey 2'
+
+  Write-Host '== MSYS2 and Cygwin in another directory'
+  $script:ChocoArgs = $null
+  function Get-Choco { 'Invoke-FakeChoco' }
+  function Get-ChocoInstalled { $script:FakeInstalled }
+  function Update-ProcessPath { }
+  function Invoke-FakeChoco {
+    $script:ChocoArgs = "$args"
+    [void](New-Item -ItemType Directory -Force "$script:FakeRoot\usr\bin")
+    [IO.File]::WriteAllText("$script:FakeRoot\usr\bin\bash.exe", '')
+  }
+  $script:FakeRoot = "$tmp\env"
+  $script:FakeInstalled = @()
+  $e = @{ root = $script:FakeRoot }
+  Install-PosixBase 'msys2' $e
+  Assert-Equal ($script:Results[-1].Note -like '*without spaces*') $true `
+    'a path with spaces is refused'
+  $script:FakeInstalled = @('msys2')
+  Install-PosixBase 'msys2' $e
+  Assert-Equal ($script:Results[-1].Note -like '*not in*') $true `
+    'installed somewhere else'
+  $script:FakeInstalled = @()
+  $script:FakeRoot = Join-Path ([IO.Path]::GetTempPath()) "hako-env-$PID"
+  if ($script:FakeRoot -notmatch '\s') {
+    $e.root = $script:FakeRoot
+    try {
+      Install-PosixBase 'msys2' $e
+      Assert-Equal (Get-LastStatus) 'changed' 'installs it'
+      Assert-Equal ($script:ChocoArgs -like
+        "*--params /InstallDir:$($script:FakeRoot)") $true 'in that directory'
+      $script:ChocoArgs = $null
+      Install-PosixBase 'msys2' $e
+      Assert-Equal "$(Get-LastStatus)$script:ChocoArgs" 'ok' 'and only once'
+    } finally { Remove-Item $script:FakeRoot -Recurse -Force }
+  }
 
   Write-Host '== Cygwin with programs of MSYS2'
   $m = Get-DefaultConfig
@@ -255,6 +389,9 @@ exit /b 1
   Remove-GitHubKey $g
   Assert-Equal (Get-LastStatus) 'ok' 'a second time changes nothing'
   Assert-Equal (Test-Path "$fake\id.pub") $true 'the local key stays'
+  [IO.File]::Delete("$fake\id.pub")
+  Remove-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'failed' "without the public key it can't tell"
 
   Write-Host '== sshd_config'
   $in = '#PasswordAuthentication yes', 'PubkeyAuthentication no',
@@ -269,6 +406,21 @@ exit /b 1
     '  PasswordAuthentication yes') 'settings go above Match'
   Assert-Equal ((Set-SshdOptions $out $want) -join '|') ($out -join '|') `
     'a second time changes nothing'
+  Assert-Equal (Get-SshdPort $in @{}) '22' 'default port'
+  Assert-Equal (Get-SshdPort @('Port 2200', 'Match x') @{}) '2200' `
+    'the port sshd_config has'
+  Assert-Equal (Get-SshdPort @('Port 2200') @{ Port = '2222' }) '2222' `
+    'the port of the configuration'
+  Assert-Equal (Test-SameProfiles 'Any' @('Domain', 'Private')) $false `
+    'a rule for any network is too wide'
+  Assert-Equal (Test-SameProfiles 'Domain, Private, Public' @('Private')) `
+    $false 'also one with more profiles'
+  Assert-Equal (Test-SameProfiles 'Private' @('Domain', 'Private')) $false `
+    'too narrow'
+  Assert-Equal (Test-SameProfiles 'Domain, Private' @('Private', 'Domain')) `
+    $true 'the same'
+  Assert-Equal (Test-SameProfiles 'Any' @('Domain', 'Private', 'Public')) `
+    $true 'all of them'
 
   Write-Host '== Sharing directories'
   $env:USERPROFILE = "$tmp\profile"

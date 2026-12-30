@@ -386,10 +386,18 @@ function Assert-Config($C) {
       if ("$v" -notmatch '^[A-Za-z_]\w*$') { throw "bad variable name '$v'" }
     }
   }
+  if ((Test-On $C.sshd.enabled) -and -not $C.sshd.firewall_profiles.Count) {
+    throw 'sshd.firewall_profiles: name at least one (or turn sshd off)'
+  }
   foreach ($p in $C.sshd.firewall_profiles) {
     if ($p -notin 'Domain', 'Private', 'Public') {
       throw "sshd.firewall_profiles: use Domain, Private or Public"
     }
+  }
+  $port = $C.sshd.config['Port']
+  if ($null -ne $port -and ("$port" -notmatch '^\d{1,5}$' -or
+      [int]"$port" -notin 1..65535)) {
+    throw 'sshd.config.Port: use one port number'
   }
   if ("$($C.restart.delay)" -notmatch '^\d+$') {
     throw 'restart.delay: use a number of seconds'
@@ -420,8 +428,11 @@ function Read-Config([string]$Path) {
     $merged = Expand-MachineConfig $raw
   }
   $base = if ($Path) { Split-Path $Path } else { (Get-Location).ProviderPath }
+  # Without the SSH server, a missing file of keys doesn't matter
+  $needKeys = (Test-On $merged.sshd.enabled) -or
+    ($Section -eq 'sshd' -and $Action -eq 'enable')
   $merged.sshd.authorized_keys = @(
-    Read-PublicKeys $merged.sshd.authorized_keys $base)
+    Read-PublicKeys $merged.sshd.authorized_keys $base $needKeys)
   $script:HandOver = Get-HandOver $raw $merged
   $merged
 }
@@ -440,14 +451,16 @@ function Get-HandOver($Raw, $Merged) {
 }
 
 # Entries are keys, or files with one key per line
-function Read-PublicKeys($Entries, [string]$Base) {
+function Read-PublicKeys($Entries, [string]$Base, [bool]$Required = $true) {
   $isKey = '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
   foreach ($entry in $Entries) {
     if ($entry -match $isKey) { $entry.Trim(); continue }
     $file = $entry
     if (-not [IO.Path]::IsPathRooted($file)) { $file = Join-Path $Base $file }
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-      throw "sshd.authorized_keys: no such file: $file"
+      if (-not $Required) { continue }
+      throw ("sshd.authorized_keys: no such file: $file. Put your public " +
+        'keys in it, or set sshd.enabled to false.')
     }
     foreach ($line in [IO.File]::ReadAllLines($file)) {
       $line = $line.Trim()
@@ -530,6 +543,7 @@ function Skip-Step([string]$Why) { throw "skip: $Why" }
 function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
   [scriptblock]$StepSet) {
   $rebootBefore = $script:RebootNeeded
+  $script:RebootNeeded = $false
   try {
     if (& $StepTest) { Write-Result ok $StepName; return }
     if ($DryRun) {
@@ -539,8 +553,8 @@ function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
     }
     Write-Mark running $StepName
     & $StepSet | Out-Host
-    $askedForReboot = $script:RebootNeeded -and -not $rebootBefore
-    if (-not $askedForReboot -and -not (& $StepTest)) {
+    # What waits for a restart may not be visible yet
+    if (-not $script:RebootNeeded -and -not (& $StepTest)) {
       throw 'it ran, but the result is not there'
     }
     Write-Result changed $StepName
@@ -549,6 +563,8 @@ function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
     if ($message.StartsWith('skip: ')) {
       Write-Result skipped $StepName $message.Substring(6)
     } else { Write-Result failed $StepName $message }
+  } finally {
+    $script:RebootNeeded = $rebootBefore -or $script:RebootNeeded
   }
 }
 
@@ -601,6 +617,42 @@ function Invoke-Posix([string]$Root, [string]$Text) {
 function Write-UnixFile([string]$Path, [string]$Text) {
   $Text = $Text.Replace("`r`n", "`n")
   [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+}
+
+# One argument for Invoke-Interactive
+function Format-Argument([string]$Text) {
+  '"' + ($Text -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Format-ShellWord([string]$Text) {
+  "'" + $Text.Replace("'", "'\''") + "'"
+}
+
+# Full control for administrators and Windows itself, and nothing for others
+function Set-AdminsOnly([string]$Path) {
+  $inherit = if (Test-Path -LiteralPath $Path -PathType Container) { 'OICI' }
+  $acl = Get-Acl -LiteralPath $Path
+  $acl.SetSecurityDescriptorSddlForm(
+    "D:PAI(A;$inherit;FA;;;BA)(A;$inherit;FA;;;SY)", 'Access')
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Get-OwnerSid([string]$Path) {
+  (Get-Acl -LiteralPath $Path).GetOwner(
+    [Security.Principal.SecurityIdentifier]).Value
+}
+
+function Test-AdminsOnly([string]$Path) {
+  # Who may not even read the permissions can't tell
+  try {
+    $acl = Get-Acl -LiteralPath $Path
+    $others = @($acl.GetAccessRules($true, $true,
+        [Security.Principal.SecurityIdentifier]) | Where-Object {
+        "$($_.AccessControlType)" -eq 'Allow' -and
+        $_.IdentityReference.Value -notin $AdminsSid, 'S-1-5-18' })
+    $acl.AreAccessRulesProtected -and -not $others.Count -and
+      (Get-OwnerSid $Path) -in $AdminsSid, 'S-1-5-18'
+  } catch { $false }
 }
 
 # Installers change PATH in the registry, not in this process
@@ -759,12 +811,19 @@ function Install-Choco {
   }
 }
 
+# Before version 2, "choco list" searched the packages that can be installed
+function Get-ChocoListOptions([string]$Version) {
+  if ($Version -match '^[01]\.') { '--local-only' }
+}
+
 function Get-ChocoInstalled {
   if (-not $script:ChocoInstalled) {
     $choco = Get-Choco
     $script:ChocoInstalled = @(
       if ($choco) {
-        Get-NativeOutput { & $choco list --limit-output } |
+        $options = @(Get-ChocoListOptions "$(
+            Get-NativeOutput { & $choco --version })")
+        Get-NativeOutput { & $choco list --limit-output @options } |
           ForEach-Object { ($_ -split '\|')[0] }
       })
   }
@@ -785,19 +844,30 @@ function Install-ChocoPackage([string]$Name) {
 
 # --- Machine: accounts ------------------------------------------------------
 
+# Not Get-LocalGroupMember: it fails if the group still has an account that was
+# deleted
+function Get-AdminSids {
+  $sid = New-Object Security.Principal.SecurityIdentifier $AdminsSid
+  $group = $sid.Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+  $adsi = [ADSI]"WinNT://$env:COMPUTERNAME/$group,group"
+  foreach ($m in $adsi.psbase.Invoke('Members')) {
+    $bytes = $m.GetType().InvokeMember('objectSid', 'GetProperty', $null, $m,
+      $null)
+    (New-Object Security.Principal.SecurityIdentifier $bytes, 0).Value
+  }
+}
+
 function Install-Account([string]$Name) {
   Invoke-Step "account: $Name" {
     $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
-    [bool]($user -and (Get-LocalGroupMember -SID $AdminsSid |
-          Where-Object { $_.SID -eq $user.SID }))
+    [bool]($user -and @(Get-AdminSids) -contains $user.SID.Value)
   } {
     $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
     if (-not $user) {
       $user = New-LocalUser -Name $Name -NoPassword -AccountNeverExpires
       Set-LocalUser -Name $Name -PasswordNeverExpires $true
     }
-    if (-not (Get-LocalGroupMember -SID $AdminsSid |
-          Where-Object { $_.SID -eq $user.SID })) {
+    if (@(Get-AdminSids) -notcontains $user.SID.Value) {
       Add-LocalGroupMember -SID $AdminsSid -Member $Name
     }
   }
@@ -843,6 +913,24 @@ function Set-SshdOptions([string[]]$Lines, $Settings) {
   , [string[]]$list.ToArray()
 }
 
+# The port of the configuration, or else the one that sshd_config has already
+function Get-SshdPort([string[]]$Lines, $Settings) {
+  if ($Settings['Port']) { return "$($Settings['Port'])" }
+  foreach ($line in $Lines) {
+    if ($line -match '^\s*Match\s') { break }
+    if ($line -match '^\s*Port\s+(\d+)\s*$') { return $Matches[1] }
+  }
+  '22'
+}
+
+# Exactly these profiles: a rule for more of them would open the port there too
+function Test-SameProfiles([string]$Have, [string[]]$Want) {
+  $all = 'Domain', 'Private', 'Public'
+  $names = if ($Have -eq 'Any') { $all } else { $Have -split ',\s*' }
+  -not @($all | Where-Object {
+      ($names -contains $_) -ne ($Want -contains $_) }).Count
+}
+
 function Install-Sshd($C) {
   $s = $C.sshd
   $conf = Join-Path $env:ProgramData 'ssh\sshd_config'
@@ -859,37 +947,40 @@ function Install-Sshd($C) {
   }
 
   $rule = 'OpenSSH-Server-In-TCP'
-  Invoke-Step "sshd: firewall ($($s.firewall_profiles -join ', '))" {
+  $lines = @(Get-Content $conf -ErrorAction SilentlyContinue)
+  $port = Get-SshdPort $lines $s.config
+  $where = $s.firewall_profiles -join ', '
+  Invoke-Step "sshd: firewall (port $port; $where)" {
     $r = Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue
     if (-not $r -or "$($r.Enabled)" -ne 'True') { return $false }
-    $have = "$($r.Profile)" -split ',\s*'
-    $missing = @($s.firewall_profiles | Where-Object { $have -notcontains $_ })
-    $have -contains 'Any' -or -not $missing.Count
+    $filter = $r | Get-NetFirewallPortFilter
+    "$($filter.LocalPort)" -eq $port -and
+      (Test-SameProfiles "$($r.Profile)" $s.firewall_profiles)
   } {
     if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
       Set-NetFirewallRule -Name $rule -Enabled True `
-        -Profile $s.firewall_profiles
+        -Protocol TCP -LocalPort $port -Profile $s.firewall_profiles
     } else {
       New-NetFirewallRule -Name $rule -DisplayName 'OpenSSH SSH Server' `
-        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow `
+        -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow `
         -Profile $s.firewall_profiles
     }
   }
 
-  # Windows reads this file, not ~\.ssh\authorized_keys, for administrators
+  # Windows reads this file, not ~\.ssh\authorized_keys, for administrators.
+  # sshd ignores it if others have access to it.
   if ($s.authorized_keys.Count) {
     Invoke-Step "sshd: $($s.authorized_keys.Count) public keys" {
       $have = @(Get-Content $auth -ErrorAction SilentlyContinue)
-      -not @($s.authorized_keys | Where-Object { $have -notcontains $_ }).Count
+      -not @($s.authorized_keys | Where-Object {
+          $have -notcontains $_ }).Count -and (Test-AdminsOnly $auth)
     } {
       $have = @(Get-Content $auth -ErrorAction SilentlyContinue)
       $all = @($have + $s.authorized_keys | Where-Object { "$_".Trim() } |
           Select-Object -Unique)
       [IO.File]::WriteAllLines($auth, [string[]]$all)
-      Invoke-Checked {
-        icacls.exe $auth /inheritance:r /grant "*${AdminsSid}:F" `
-          '*S-1-5-18:F'
-      }
+      Invoke-Checked { icacls.exe $auth /setowner "*$AdminsSid" /Q }
+      Set-AdminsOnly $auth
     }
   }
 
@@ -900,8 +991,10 @@ function Install-Sshd($C) {
       ($old -join "`n") -ceq ((Set-SshdOptions $old $s.config) -join "`n")
     } {
       if ("$($s.config['PasswordAuthentication'])" -in 'no', 'False' -and
-        -not (Get-Content $auth -ErrorAction SilentlyContinue)) {
-        throw 'not turning off passwords: there are no public keys yet'
+        -not ((Get-Content $auth -ErrorAction SilentlyContinue) -and
+          (Test-AdminsOnly $auth))) {
+        throw ('not turning off passwords: there are no public keys yet, or ' +
+          "others than administrators have access to $auth")
       }
       $new = Set-SshdOptions ([IO.File]::ReadAllLines($conf)) $s.config
       $try = "$conf.hako-new"
@@ -938,8 +1031,27 @@ function Disable-Sshd {
 
 # --- Machine: MSYS2 and Cygwin ----------------------------------------------
 
+# Often installed without Chocolatey, so look for the environment itself
+function Install-PosixBase([string]$Name, $E) {
+  Invoke-Step "$Name in $($E.root)" { [bool](Get-Bash $E.root) } {
+    $choco = Get-Choco
+    if (-not $choco) { throw 'Chocolatey is not installed' }
+    if ((Get-ChocoInstalled) -contains $Name) {
+      throw ("Chocolatey has installed $Name, but not in $($E.root). Set " +
+        "posix_env.$Name.root to where it is.")
+    }
+    if ($E.root -match '\s') { throw "$($E.root): use a path without spaces" }
+    $options = '--params', "/InstallDir:$($E.root.Replace('/', '\'))"
+    Invoke-Checked {
+      & $choco install -y --no-progress $Name @options } 0, 3010, 1641
+    if ($global:LASTEXITCODE -ne 0) { $script:RebootNeeded = $true }
+    $script:ChocoInstalled = $null
+    Update-ProcessPath
+  }
+}
+
 function Install-Msys2($E) {
-  Install-ChocoPackage 'msys2'
+  Install-PosixBase 'msys2' $E
   $names = $E.packages -join ' '
   if (-not $names) { return }
   Invoke-Step "msys2: $names" {
@@ -958,7 +1070,7 @@ function Install-Msys2($E) {
 }
 
 function Install-Cygwin($E) {
-  Install-ChocoPackage 'cygwin'
+  Install-PosixBase 'cygwin' $E
   if ($E.packages.Count) {
     Invoke-Step "cygwin: $($E.packages -join ' ')" {
       $db = "$($E.root)\etc\setup\installed.db"
@@ -966,14 +1078,29 @@ function Install-Cygwin($E) {
       $have = Get-Content $db | ForEach-Object { ($_ -split ' ')[0] }
       -not @($E.packages | Where-Object { $have -notcontains $_ }).Count
     } {
+      # Chocolatey's name for it, and the one it is downloaded with
+      $setup = 'cygwinsetup.exe', 'setup-x86_64.exe' |
+        ForEach-Object { Join-Path $E.root $_ } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+      if (-not $setup) {
+        throw "put Cygwin's setup-x86_64.exe in $($E.root), to add packages"
+      }
       $options = '--quiet-mode --no-shortcuts --root "{0}" ' +
         '--local-package-dir "{0}\packages" --site "{1}" --packages {2}'
-      $p = Start-Process "$($E.root)\cygwinsetup.exe" -Wait -PassThru `
+      $p = Start-Process $setup -Wait -PassThru `
         -ArgumentList ($options -f $E.root, $E.mirror, ($E.packages -join ','))
       if ($p.ExitCode -ne 0) { throw "cygwinsetup: exit code $($p.ExitCode)" }
     }
   }
-  foreach ($tool in $E.tools) { Install-ChocoPackage $tool }
+  # Chocolatey's packages for these bring its own Cygwin along
+  $foreign = (Get-Bash $E.root) -and (Get-ChocoInstalled) -notcontains 'cygwin'
+  foreach ($tool in $E.tools) {
+    if ($foreign -and (Get-ChocoInstalled) -notcontains $tool) {
+      Write-Result skipped "choco: $tool" (
+        "It would install a second Cygwin, because the one in $($E.root) " +
+        "isn't Chocolatey's.")
+    } else { Install-ChocoPackage $tool }
+  }
 }
 
 # Runs from /etc/profile, after it has set PATH
@@ -1241,6 +1368,33 @@ function Find-Git($C) {
   if ($found) { $found.Source }
 }
 
+# The git of MSYS2 and Cygwin expands * in arguments that come from Windows,
+# and changes backslashes, so it gets the settings from a shell script.
+function Write-GitSettings([string]$Git, [string]$File, $Settings) {
+  $bin = Split-Path $Git
+  if (Test-Path "$bin\cygpath.exe") {
+    $text = "set -e`nfile=`$(cygpath -u $(Format-ShellWord $File))`n"
+    foreach ($s in $Settings) {
+      $text += 'git config --file "$file" ' +
+        "$(Format-ShellWord $s.Name) $(Format-ShellWord $s.Value)`n"
+    }
+    Invoke-Posix ($bin -replace '(\\usr)?\\bin$') $text
+    return
+  }
+  foreach ($s in $Settings) {
+    $words = $File, $s.Name, $s.Value | ForEach-Object { Format-Argument $_ }
+    Invoke-Interactive $Git "config --file $($words -join ' ')"
+  }
+}
+
+function Read-GitSetting([string]$Git, [string]$File, [string]$Key) {
+  $before = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+    Get-NativeOutput { & $Git config --file $File --get $Key }
+  } finally { [Console]::OutputEncoding = $before }
+}
+
 function Set-GitConfig($C) {
   $settings = @(Get-FlatSettings $C.git.config '')
   if (-not $settings.Count) {
@@ -1258,7 +1412,7 @@ function Set-GitConfig($C) {
     Invoke-Step "${name}: git config" {
       if (-not $git) { return $false }
       foreach ($s in $settings) {
-        $have = Get-NativeOutput { & $git config --file $file --get $s.Name }
+        $have = Read-GitSetting $git $file $s.Name
         if ($script:NativeExit -ne 0 -or "$have" -cne $s.Value) {
           return $false
         }
@@ -1266,9 +1420,7 @@ function Set-GitConfig($C) {
       $true
     } {
       if (-not $git) { throw 'no git found' }
-      foreach ($s in $settings) {
-        Invoke-Checked { & $git config --file $file $s.Name $s.Value }
-      }
+      Write-GitSettings $git $file $settings
     }
   }
 }
@@ -1327,11 +1479,30 @@ function Add-GitHubKey($C) {
 
 # Only at GitHub; the key itself stays on this machine
 function Remove-GitHubKey($C) {
-  Invoke-Step 'GitHub: remove ssh key' { -not (Get-GitHubKeyId $C) } {
+  Invoke-Step 'GitHub: remove ssh key' {
+    $id = Get-GitHubKeyId $C
+    $pub = "$(Get-KeyPath $C).pub"
+    if (-not (Test-Path $pub)) {
+      throw ("no public key: $pub, so it can't tell which key to remove. " +
+        'Remove it at https://github.com/settings/keys')
+    }
+    -not $id
+  } {
     $gh = Find-WindowsCommand 'gh'
     $id = Get-GitHubKeyId $C
     Invoke-GitHubKey { & $gh ssh-key delete $id --yes }
   }
+}
+
+# ssh only tries keys with its usual names, so git has to name any other. The
+# path with C:/ works in Windows, MSYS2 and Cygwin.
+function Get-SshCommand($C) {
+  if (-not (Test-On $C.ssh_key.enabled) -or -not $C.ssh_key.path) { return }
+  $path = $C.ssh_key.path.Replace('/', '\')
+  $usual = 'rsa', 'ecdsa', 'ecdsa_sk', 'ed25519', 'ed25519_sk' |
+    ForEach-Object { "$env:USERPROFILE\.ssh\id_$_" }
+  if ($path -in $usual) { return }
+  "ssh -i $(Format-ShellWord $path.Replace('\', '/'))"
 }
 
 function Copy-Repo($C) {
@@ -1345,11 +1516,20 @@ function Copy-Repo($C) {
       '.\windows-build-setup.ps1 repo setup')
     return
   }
-  Invoke-Step "repo: $path" { Test-Path "$path\.git" } {
+  $ssh = if ($url -match '^(ssh://|[^/\\:]+@[^/\\:]+:)') { Get-SshCommand $C }
+  Invoke-Step "repo: $path" {
+    # .git is a file in a worktree
+    (Test-Path "$path\.git" -PathType Leaf) -or (Test-Path "$path\.git\HEAD")
+  } {
     if ((Test-Path $path) -and @(Get-ChildItem $path -Force).Count) {
       throw "$path has files in it, but isn't a git repository"
     }
     [void](New-Item -ItemType Directory -Force (Split-Path $path))
+    # Cloned beside it and then renamed, so that half a clone never looks done
+    $partial = "$path.hako-partial"
+    if (Test-Path $partial) {
+      Remove-Item -LiteralPath $partial -Recurse -Force
+    }
     # fileMode: the environments disagree about the executable bit, and git
     # would report that as changes
     $root = $null
@@ -1360,17 +1540,24 @@ function Copy-Repo($C) {
     }
     if ($root) {
       $env:HAKO_REPO_URL = $url
-      $env:HAKO_REPO_PATH = $path
+      $env:HAKO_REPO_PATH = $partial
+      $env:HAKO_REPO_SSH = $ssh
       Invoke-Posix $root @'
 set -e
-git clone -c core.fileMode=false "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH")"
+git clone -c core.fileMode=false \
+  ${HAKO_REPO_SSH:+-c "core.sshCommand=$HAKO_REPO_SSH"} \
+  "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH")"
 '@
     } else {
       $git = Find-Git $C
       if (-not $git) { throw 'no git found' }
-      Invoke-Interactive $git ('clone -c core.fileMode=false "{0}" "{1}"' -f
-        $url, $path)
+      $words = @('clone', '-c', 'core.fileMode=false')
+      if ($ssh) { $words += '-c', (Format-Argument "core.sshCommand=$ssh") }
+      $words += (Format-Argument $url), (Format-Argument $partial)
+      Invoke-Interactive $git ($words -join ' ')
     }
+    if (Test-Path $path) { [IO.Directory]::Delete($path, $false) }
+    Move-Item -LiteralPath $partial $path
   }
 }
 
@@ -1380,19 +1567,32 @@ git clone -c core.fileMode=false "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH
 
 function Get-TaskName([string]$Account) { "hako-windows-build-setup-$Account" }
 
-# The task runs elevated, so only administrators may write what it runs
-function Save-State($C) {
-  [void](New-Item -ItemType Directory -Force $StateDir)
-  Invoke-Checked {
-    icacls.exe $StateDir /setowner "*$AdminsSid" /T /C /Q
-    icacls.exe $StateDir /inheritance:r /grant:r "*${AdminsSid}:(OI)(CI)F" `
-      '*S-1-5-18:(OI)(CI)F' /Q
+# The task runs elevated, so only administrators may write what it runs. Any
+# user can make directories in ProgramData, so one that is there already may be
+# somebody else's. The parent counts too: its owner could swap the directory.
+function Initialize-StateDir {
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  foreach ($dir in (Split-Path $StateDir), $StateDir) {
+    [void](New-Item -ItemType Directory -Force $dir)
+    $item = Get-Item -LiteralPath $dir -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+      (Get-OwnerSid $dir) -notin $AdminsSid, 'S-1-5-18', $me) {
+      throw ("$dir wasn't made by an administrator. Look at what is in it, " +
+        'remove it, then run this again.')
+    }
+    Invoke-Checked { icacls.exe $dir /setowner "*$AdminsSid" /Q }
+    Set-AdminsOnly $dir
   }
+}
+
+function Save-State($C) {
+  Initialize-StateDir
   $copy = Join-Path $StateDir 'windows-build-setup.ps1'
   if ($PSCommandPath -ne $copy) {
     Copy-Item -LiteralPath $PSCommandPath $copy -Force
   }
   Write-UnixFile (Join-Path $StateDir 'config.json') (Get-ConfigJson $C)
+  Invoke-Checked { icacls.exe "$StateDir\*" /setowner "*$AdminsSid" /T /Q }
   Invoke-Checked { icacls.exe "$StateDir\*" /reset /T /Q }
 }
 
@@ -1418,7 +1618,9 @@ function Save-HandOver($C) {
   $json = Join-Path $StateDir 'config.json'
   Invoke-Step "script and configuration in $StateDir" {
     if (-not (Test-Path $copy) -or -not (Test-Path $json)) { return $false }
-    [IO.File]::ReadAllText($copy) -ceq
+    (Test-AdminsOnly $StateDir) -and
+      (Test-AdminsOnly (Split-Path $StateDir)) -and
+      [IO.File]::ReadAllText($copy) -ceq
       [IO.File]::ReadAllText($PSCommandPath) -and
       [IO.File]::ReadAllText($json) -ceq
       (Get-ConfigJson $script:HandOver).Replace("`r`n", "`n")
@@ -1694,7 +1896,7 @@ function Write-Again($Result) {
 }
 
 function Save-RestartNeeded {
-  [void](New-Item -ItemType Directory -Force $StateDir)
+  Initialize-StateDir
   Write-UnixFile (Join-Path $StateDir 'restart-needed') (Get-BootTime)
 }
 

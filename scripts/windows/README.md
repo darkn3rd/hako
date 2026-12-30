@@ -13,6 +13,10 @@ Copy-Item windows-build-setup.example.yaml windows-build-setup.yaml
 notepad windows-build-setup.yaml
 ```
 
+The example turns on the SSH server. Put the public keys that may log in, one
+per line, in `authorized_keys.txt` in this directory, or set `sshd.enabled` to
+`false`.
+
 ```powershell
 .\windows-build-setup.ps1 -DryRun     # show what would change
 ```
@@ -174,6 +178,10 @@ Unregister-ScheduledTask hako-windows-build-setup-builder
 need. What you leave out keeps its default. A list replaces the default list.
 Unknown settings are errors, so a typo doesn't go unnoticed.
 
+`posix_env.<env>.root` is where MSYS2 or Cygwin is, or where it gets
+installed. The path can't have spaces if the script has to install it. If you
+installed Cygwin without Chocolatey, keep its `setup-x86_64.exe` there.
+
 | Setting | Default |
 |---|---|
 | `packages.choco` | `gh`, `mise`, `packer`, `vagrant`, `gsudo` |
@@ -192,7 +200,7 @@ Unknown settings are errors, so a typo doesn't go unnoticed.
 | `posix_env.git_bash.enabled` | `false` |
 | `sshd.enabled` | `false` |
 | `sshd.firewall_profiles` | `Domain`, `Private` |
-| `sshd.authorized_keys`, `sshd.config` | none |
+| `sshd.authorized_keys`, `sshd.config` | none (`sshd.config.Port` also sets the port in the firewall) |
 | `ssh_key.enabled`, `.type` | `true`, `ed25519` |
 | `ssh_key.path`, `.comment` | `~\.ssh\id_<type>`, `<account>@<computer>` |
 | `git.config` | none |
@@ -297,8 +305,11 @@ change there to be read.
 - **`sshd.authorized_keys` can log in as any administrator** of the machine:
   Windows has one file for all of them. Entries are keys, or files with one
   key per line. Keys are added, never removed.
-- `PasswordAuthentication: no` is refused while there are no keys, so that you
-  can't lock yourself out.
+- `PasswordAuthentication: no` is refused while there are no keys, or while
+  others than administrators have access to the file (`sshd` then ignores it),
+  so that you can't lock yourself out.
+- **The firewall opens SSH for exactly the profiles in**
+  `sshd.firewall_profiles`. Taking one out closes it at the next run.
 
 ## Tests
 
