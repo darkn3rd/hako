@@ -409,18 +409,34 @@ function Read-Config([string]$Path) {
       }
       $merged = Merge-Config (Get-DefaultConfig) $user ''
       Assert-Templates $merged ''
+      $raw = $merged
       $merged = Expand-MachineConfig $merged
       Assert-Config $merged
     } catch {
       throw "${Path}: $($_.Exception.Message)"
     }
   } else {
-    $merged = Get-DefaultConfig
+    $raw = Get-DefaultConfig
+    $merged = Expand-MachineConfig $raw
   }
   $base = if ($Path) { Split-Path $Path } else { (Get-Location).ProviderPath }
   $merged.sshd.authorized_keys = @(
     Read-PublicKeys $merged.sshd.authorized_keys $base)
+  $script:HandOver = Get-HandOver $raw $merged
   $merged
+}
+
+# The configuration for another account that will start the setup itself. The
+# variables stay, so that they stand for that account, except in what this one
+# has settled already: the accounts, and the keys it could read.
+function Get-HandOver($Raw, $Merged) {
+  $map = [ordered]@{}
+  foreach ($key in $Raw.Keys) { $map[$key] = $Raw[$key] }
+  $map.accounts = $Merged.accounts
+  $map.sshd = [ordered]@{}
+  foreach ($key in $Raw.sshd.Keys) { $map.sshd[$key] = $Raw.sshd[$key] }
+  $map.sshd.authorized_keys = $Merged.sshd.authorized_keys
+  $map
 }
 
 # Entries are keys, or files with one key per line
@@ -1379,6 +1395,38 @@ function Save-State($C) {
   Invoke-Checked { icacls.exe "$StateDir\*" /reset /T /Q }
 }
 
+# For "accounts setup": leaves the script where only administrators can change
+# it, for the new account to run
+function Save-HandOver($C) {
+  $others = @($C.accounts | Where-Object { $_ -ne $env:USERNAME })
+  if (-not $others.Count -or (Get-FailedCount)) { return }
+  $copy = Join-Path $StateDir 'windows-build-setup.ps1'
+  $json = Join-Path $StateDir 'config.json'
+  Invoke-Step "script and configuration in $StateDir" {
+    if (-not (Test-Path $copy) -or -not (Test-Path $json)) { return $false }
+    [IO.File]::ReadAllText($copy) -ceq
+      [IO.File]::ReadAllText($PSCommandPath) -and
+      [IO.File]::ReadAllText($json) -ceq
+      (Get-ConfigJson $script:HandOver).Replace("`r`n", "`n")
+  } { Save-State $script:HandOver }
+  if ($DryRun -or (Get-FailedCount)) { return }
+  Write-Section 'Next'
+  Write-Host "  Sign out, and sign in as $($others -join ', '). Then open"
+  Write-Host '  PowerShell as Administrator and run:'
+  Write-Host ''
+  Write-Color "    cd $StateDir" 'Cyan'
+  Write-Color '    Set-ExecutionPolicy Bypass -Scope Process' 'Cyan'
+  Write-Color '    .\windows-build-setup.ps1' 'Cyan'
+  Write-Host ''
+  Write-Host '  An account without a password can only sign in at the machine'
+  Write-Host '  itself. For Remote Desktop, give it one before you sign out:'
+  Write-Host ''
+  foreach ($name in $others) {
+    Write-Color ("    Set-LocalUser $name -Password " +
+      '(Read-Host -AsSecureString)') 'Cyan'
+  }
+}
+
 function Get-ConfigJson($C) { ConvertTo-Json $C -Depth 10 }
 
 # Not JSON: Windows PowerShell and PowerShell 7 write it differently
@@ -1541,6 +1589,7 @@ function Invoke-Section($C, [string]$What, [string]$Do, [string]$Which) {
         Write-Host 'The configuration has no accounts to create.'
       }
       foreach ($name in $C.accounts) { Install-Account $name }
+      if ($Do -eq 'setup') { Save-HandOver $C }
     }
     'packages' { Install-Packages $C }
     'posix_env' {

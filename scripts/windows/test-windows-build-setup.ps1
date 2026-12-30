@@ -134,10 +134,12 @@ last: don't
       "      - '{{ home }}\bin'"))
   $v = Read-Config "$tmp\vars.yaml"
   [IO.File]::WriteAllText("$tmp\vars.json", (Get-ConfigJson $v))
+  [IO.File]::WriteAllText("$tmp\hand.json", (Get-ConfigJson $script:HandOver))
   $realUser = $env:USERNAME
   $env:USERNAME = 'other'
   $env:USERPROFILE = 'C:\Users\other'
   $later = Expand-Value (Read-Config "$tmp\vars.json")
+  $hand = Read-Config "$tmp\hand.json"
   $env:USERNAME = $realUser
   $env:USERPROFILE = $realProfile
   Assert-Equal ($later.accounts -join ',') $realUser `
@@ -147,6 +149,10 @@ last: don't
     "$realProfile\bin" 'also in lists'
   Assert-Equal $later.repo.path 'C:\Users\other\repos\hako' `
     'account settings are the next account''s'
+
+  Assert-Equal $hand.posix_env.msys2.root 'C:\Users\other\m' `
+    'an account that starts the setup itself gets its own'
+  Assert-Equal ($hand.accounts -join ',') $realUser 'but the same accounts'
 
   Write-Host '== Commands'
   Assert-Command 'all' 'setup' ''

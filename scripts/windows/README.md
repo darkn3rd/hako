@@ -17,6 +17,9 @@ notepad windows-build-setup.yaml
 .\windows-build-setup.ps1 -DryRun     # show what would change
 ```
 
+To set up the account you are signed in with, leave `accounts` empty and run
+it. For a separate account, see [below](#setting-up-a-builder-account).
+
 ```powershell
 .\windows-build-setup.ps1
 ```
@@ -26,39 +29,65 @@ Without a configuration file it uses the defaults [below](#configuration).
 
 ## Setting up a builder account
 
-You start it once, as an administrator. It continues by itself for `builder`:
+Create the account as an administrator, then do everything else as that
+account. It is an administrator too, so it can set up the machine itself.
 
-1. **As an administrator,** write the configuration, with `builder` under
-   `accounts`. If others connect over SSH, put their public keys in the file
-   that `sshd.authorized_keys` names. Then run the script.
-2. **It sets up the machine:** Windows features, Chocolatey and its packages,
-   the account, OpenSSH, MSYS2 and Cygwin.
-3. **Windows restarts,** if a feature needs it, after a warning.
-   `shutdown.exe /a` stops it; `-NoRestart` leaves it to you.
-4. **Sign in as `builder`,** at the machine itself. A window opens and sets up
-   the shared directories, SSH key, git and the clone. It asks for a
-   passphrase for the new key.
-5. **Still as `builder`,** do what the list at the end names. To add the key
-   to GitHub, sign in to `gh` first: each account has its own sign-in, so the
-   administrator's doesn't count.
+**1. As an administrator,** put `builder` under `accounts` in the
+configuration. If others connect over SSH, put their public keys in the file
+that `sshd.authorized_keys` names. Then:
 
-   ```powershell
-   gh auth login --hostname github.com --git-protocol ssh `
-     --scopes admin:public_key --skip-ssh-key
-   ```
+```powershell
+.\windows-build-setup.ps1 accounts setup
+```
 
-   Then, in PowerShell as Administrator:
+This creates the account and saves the script and the configuration, with the
+public keys, in `C:\ProgramData\hako\windows-build-setup`, where only
+administrators can open or change them. If you change the configuration, run
+it again. The account has no password, so it can only sign in at the machine
+itself. For Remote Desktop, give it one:
 
-   ```powershell
-   cd C:\ProgramData\hako\windows-build-setup
-   Set-ExecutionPolicy Bypass -Scope Process
-   .\windows-build-setup.ps1 git ssh_key add
-   .\windows-build-setup.ps1 repo setup      # if the clone waited for the key
-   ```
+```powershell
+Set-LocalUser builder -Password (Read-Host -AsSecureString)
+```
 
-To set up only your own account, leave `accounts` empty. Then steps 4 and 5
-are yours, right away if no restart is needed.
+**2. Sign in as `builder`,** open PowerShell as Administrator, and run what
+the first step printed:
 
+```powershell
+cd C:\ProgramData\hako\windows-build-setup
+Set-ExecutionPolicy Bypass -Scope Process
+.\windows-build-setup.ps1
+```
+
+This sets up the machine and then the account. If a Windows feature needs a
+restart, Windows restarts after a warning (`shutdown.exe /a` stops it,
+`-NoRestart` leaves it to you). Sign in as `builder` again, and a window opens
+and finishes the rest. It asks for a passphrase for the new SSH key.
+
+**3. Add the key to GitHub,** if the configuration asks for it. Each account
+has its own `gh` sign-in, so the administrator's doesn't count. Still as
+`builder`:
+
+```powershell
+gh auth login --hostname github.com --git-protocol ssh `
+  --scopes admin:public_key --skip-ssh-key
+```
+
+```powershell
+.\windows-build-setup.ps1 git ssh_key add
+.\windows-build-setup.ps1 repo setup      # if the clone waited for the key
+```
+
+| For the whole machine | For each account |
+|---|---|
+| Windows features, packages, the SSH server | SSH key, git settings, `gh` sign-in |
+| MSYS2 and Cygwin, with their `PATH` | shared `.ssh` and `repos`, the clone |
+
+**Other ways:**
+
+- To set up only your own account, leave `accounts` empty and run the script.
+- An administrator can also run the whole script. It sets up the machine, and
+  each account in `accounts` continues when it signs in.
 **What isn't ready is skipped, not failed.** If `gh` isn't installed, isn't
 signed in, or may not change your keys, the script says so with the commands
 to run, and goes on. A clone over SSH then waits too.
@@ -74,7 +103,7 @@ windows-build-setup.ps1 [section] [action] [-Config file] [-DryRun]
 | (nothing), `all setup` | everything, and the restart |
 | `virtualization setup` | what the configuration turns on |
 | `virtualization enable`, `disable` + `hyperv`, `wsl2` or `virtualbox` | only that one, whatever the configuration says |
-| `accounts setup` | creates the accounts |
+| `accounts setup` | creates the accounts, and saves the script for them |
 | `packages setup` (or `package_system setup`) | Chocolatey and its packages |
 | `posix_env setup` | MSYS2 and Cygwin, and your shared directories |
 | `sshd setup`, `enable`, `disable` | the SSH server |
