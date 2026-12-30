@@ -802,10 +802,43 @@ check_disk() {
   fi
 }
 
+# Does the distro have a box for every name in PROVIDERS? make checks this too.
+check_providers() {
+  local p boxes=libvirt bad=0
+  [ "${VIRTUALBOX:-none}" = none ] || boxes="$boxes virtualbox"
+  [ "${HYPERV:-none}" = none ] || boxes="$boxes hyperv"
+  [ "${WSL2:-none}" = none ] || boxes="$boxes wsl2"
+  for p in ${PROVIDERS:-}; do
+    case " $boxes " in *" $p "*) continue ;; esac
+    if [ "$p" = vz ] && [ "${VZ:-none}" != none ]; then
+      [ "$HOST_OS" != macos ] || continue
+      [ $bad = 1 ] || section "Providers"
+      fail "the vz box (VARIANT=docker) is built and tested on macOS only"
+    else
+      [ $bad = 1 ] || section "Providers"
+      fail "$BOX has no $p box"
+      fix "name one or more of these in PROVIDERS: $boxes"
+    fi
+    bad=1
+  done
+  return $bad
+}
+
+doctor_summary() {
+  if [ ${#FIXES[@]} -gt 0 ]; then
+    printf '%s=== %s ===%s\n' "$HEADING" "To fix" "$RESET"
+    printf '  %s\n' "${FIXES[@]}" | awk '!seen[$0]++'
+    echo ""
+  fi
+  echo "$ERRORS error(s), $WARNINGS warning(s)"
+  [ "$ERRORS" -eq 0 ]
+}
+
 doctor_main() {
   printf 'Checking this machine for building and testing %s (%s/)\n' "$BOX" "$DISTRO"
   detect_platform
   default_providers
+  if ! check_providers; then echo ""; doctor_summary; return; fi
   if [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
     check_wsl2 make jq curl shasum
     [ "$HOST_OS" != windows ] || check_windows_features wsl2
@@ -835,11 +868,5 @@ doctor_main() {
       { [ "$(echo ${PROVIDERS:-})" = hyperv ] && [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; }; }; then
     FIXES=("mise run deps   # installs what is missing below, for this platform" ${FIXES[@]+"${FIXES[@]}"})
   fi
-  if [ ${#FIXES[@]} -gt 0 ]; then
-    printf '%s=== %s ===%s\n' "$HEADING" "To fix" "$RESET"
-    printf '  %s\n' "${FIXES[@]}" | awk '!seen[$0]++'
-    echo ""
-  fi
-  echo "$ERRORS error(s), $WARNINGS warning(s)"
-  [ "$ERRORS" -eq 0 ]
+  doctor_summary
 }
