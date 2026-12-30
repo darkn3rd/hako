@@ -256,6 +256,7 @@ run_fixture() {
   local name=$1 provider=${1%-*} want=${1#*-} smb=
   if [[ $want == smb ]]; then smb=1 want=uefi; fi
   cd "$fixtures/$name" || exit 1
+  if [[ $provider == hyperv ]]; then hyperv_allow "$PWD" || exit 1; fi
   trap 'vagrant destroy -f >/dev/null 2>&1 || true; rm -rf .vagrant' EXIT
   vagrant destroy -f >/dev/null 2>&1 || true
   rm -rf .vagrant

@@ -103,10 +103,12 @@ if ($env:HYPERV_ADDRESS) {
   if (-not $address) { Stop-WithMessage "found no free address on '$($switch.Name)'; set HYPERV_ADDRESS" }
 }
 
-# The servers Windows itself uses. One on this machine can't be reached from the VM.
+# The servers Windows itself uses, on an external switch those of its own network
+# (not a VPN's). One on this machine can't be reached from the VM.
 $dns = @()
-if ($defaultRoutes) {
-  $dns = @((Get-DnsClientServerAddress -AddressFamily IPv4 -InterfaceIndex $defaultRoutes[0].ifIndex).ServerAddresses |
+$dnsRoute = if ($switch.SwitchType -eq 'External') { $route } else { $defaultRoutes | Select-Object -First 1 }
+if ($dnsRoute) {
+  $dns = @((Get-DnsClientServerAddress -AddressFamily IPv4 -InterfaceIndex $dnsRoute.ifIndex).ServerAddresses |
     Where-Object { $_ -notlike '127.*' })
 }
 if (-not $dns) { $dns = @('1.1.1.1', '8.8.8.8') }

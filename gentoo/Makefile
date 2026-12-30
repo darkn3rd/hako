@@ -145,6 +145,8 @@ ifneq ($(WINDOWS_VM),)
 PACKER_DIR := packer/hyperv-iso
 # Prints the switch and address of the build VM (HYPERV_SWITCH, HYPERV_ADDRESS).
 HYPERV_NETWORK := powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ../scripts/hyperv-network.ps1
+# Vagrant keeps its keys in the Windows home. Packer would look in the shell's.
+VAGRANT_KEY := $(shell cygpath -am "$${VAGRANT_HOME:-$$USERPROFILE/.vagrant.d}/insecure_private_keys/vagrant.key.ed25519")
 else
 PACKER_DIR := packer
 endif
@@ -161,6 +163,7 @@ preflight:
 	command -v xorriso >/dev/null || command -v mkisofs >/dev/null || missing="$$missing xorriso"; \
 	if [ -n "$$missing" ]; then \
 	  echo "missing:$$missing (PROVIDERS=hyperv scripts/doctor says how to install them)" >&2; exit 1; fi
+	@[ -f "$(VAGRANT_KEY)" ] || { echo "missing $(VAGRANT_KEY) (any vagrant command, such as vagrant box list, creates it)" >&2; exit 1; }
 	@$(HYPERV_NETWORK) >/dev/null
 else
 preflight:
@@ -214,12 +217,15 @@ build-hyperv:
 	echo "cloud image: $$1"; \
 	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	[ -f "$$file" ] || { echo "pass CLOUD_IMAGE_CHECKSUM=sha256:... with CLOUD_IMAGE_URL" >&2; exit 1; }; \
+	case "$$1:$$2" in http://*|https://*|*:none) ;; \
+	  *) echo "$$(printf %s "$${2#sha*:}" | tr A-F a-f)  $$file" | shasum -c - >&2 || \
+	    { echo "$$file does not match CLOUD_IMAGE_CHECKSUM=$$2" >&2; exit 1; };; esac; \
 	../scripts/hyperv-disk.sh "$$file" $(HYPERV_DISK_SIZE) output-hyperv/source.vhdx && \
 	$(HYPERV_NETWORK) > output-hyperv/network.pkrvars.json && \
 	cat output-hyperv/network.pkrvars.json && \
 	iso=$$(command -v xorriso || command -v mkisofs) && \
 	cd $(PACKER_DIR) && PATH="$${iso%/*}:$$PATH" packer build -force -var box_version=$(VERSION) -var cloud_image_url="$$1" \
-	  -var source_disk=../../output-hyperv/source.vhdx \
+	  -var source_disk=../../output-hyperv/source.vhdx -var vagrant_private_key="$(VAGRANT_KEY)" \
 	  -var-file=../../output-hyperv/network.pkrvars.json .
 	../scripts/make-hyperv-box.sh "$(HYPERV_DISK)" $(ARCH) vagrantfiles/box.rb $(call box_file,hyperv) hako-$(NAME)
 	rm -f output-hyperv/source.vhdx
