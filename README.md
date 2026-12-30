@@ -320,7 +320,8 @@ tools, the WSL distro to build in, and that Virtual Machine Platform is on.
 `PROVIDERS=hyperv mise run doctor` checks what testing a Hyper-V box needs, and
 for Gentoo also what building it needs: the tools, that Hyper-V and its
 PowerShell module are on, that you may manage it, and which switch and address
-the build would use. Windows Home doesn't have Hyper-V. The other boxes can be built in WSL2 with nested
+the build would use. Windows Home doesn't have Hyper-V, so there it says so and
+stops. The other boxes can be built in WSL2 with nested
 virtualization, which counts as a Linux host.
 
 Both scripts work without mise too (`scripts/doctor`,

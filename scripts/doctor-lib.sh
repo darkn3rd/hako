@@ -191,7 +191,10 @@ windows_state() {
   ' </dev/null 2>/dev/null | tr -d '\r'
 }
 
-# check_windows_features wsl2|hyperv: is what that box needs turned on?
+# check_windows_features wsl2|hyperv: is what that box needs turned on? For
+# hyperv it sets HYPERV_STATE: none (this edition of Windows doesn't have it),
+# off, denied (on, but not usable from this shell), on or unknown.
+HYPERV_STATE=unknown
 check_windows_features() {
   local state restart="then restart Windows"
   section "Windows features"
@@ -208,23 +211,30 @@ check_windows_features() {
       fix "wsl --install --no-distribution   # in an elevated PowerShell, $restart"
     fi
   elif has Microsoft-Hyper-V=1; then
+    HYPERV_STATE=on
     ok "Hyper-V is on"
     if has Microsoft-Hyper-V-Management-PowerShell=1; then ok "Hyper-V's PowerShell module (Vagrant needs it)"
     else
+      HYPERV_STATE=denied
       fail "Hyper-V's PowerShell module is off (Vagrant needs it)"
       fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V-Management-PowerShell   # in an elevated PowerShell"
     fi
     if has hyperv_user=True; then ok "this shell may manage Hyper-V"
     else
+      HYPERV_STATE=denied
       fail "this shell may not manage Hyper-V"
       fix "use an elevated shell, or join the Hyper-V Administrators group and sign in again"
     fi
   elif printf '%s\n' "$state" | grep '^Microsoft-Hyper-V=' >/dev/null; then
+    HYPERV_STATE=off
     fail "Hyper-V is off"
     if has server=True; then fix "Install-WindowsFeature Hyper-V -IncludeManagementTools   # in an elevated PowerShell, $restart"
     else fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V   # in an elevated PowerShell, $restart"; fi
   else
+    HYPERV_STATE=none
     fail "this edition of Windows doesn't have Hyper-V (Home doesn't; Pro, Enterprise, Education and Server do)"
+    fix "for the Hyper-V box, upgrade Windows to Pro or use another machine that has Hyper-V, such as a Windows Server"
+    return
   fi
   if has hypervisor=True; then ok "the Windows hypervisor is running"
   else
@@ -691,8 +701,11 @@ check_hyperv_windows() {
   ok "$PLATFORM"
   if [ "${HYPERV:-none}" = none ]; then fail "$BOX has no Hyper-V box"; return; fi
   if [ "$HOST_ARCH" != amd64 ]; then fail "the hyperv box is amd64 only, and boxes are never emulated"; return; fi
+  # First, because without Hyper-V nothing below is of use.
+  check_windows_features hyperv
+  [ "$HYPERV_STATE" != none ] || return
+  section "Tools"
   if [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; then
-    ok "the Hyper-V box can be built and tested here"
     tools="$HYPERV_BUILD_TOOLS vagrant"
   else
     warn "the Hyper-V box can't be built on Windows yet, only tested"
@@ -721,8 +734,8 @@ check_hyperv_windows() {
       fix "vagrant box list   # any vagrant command copies Vagrant's insecure keys into .vagrant.d"
     fi
   fi
-  check_windows_features hyperv
-  [ "${HYPERV_ON_WINDOWS:-no}" != yes ] || check_hyperv_network
+  # Hyper-V can't list its switches when it is off or this shell may not use it.
+  case ${HYPERV_ON_WINDOWS:-no}:$HYPERV_STATE in yes:on|yes:unknown) check_hyperv_network ;; esac
 }
 
 # What make build PROVIDERS=hyperv uses on Windows (preflight in the Makefile).
@@ -779,7 +792,7 @@ doctor_main() {
     check_disk
   elif [ "$HOST_OS" = windows ] && [ "$(echo ${PROVIDERS:-})" = hyperv ]; then
     check_hyperv_windows
-    check_disk
+    [ "$HYPERV_STATE" = none ] || check_disk
   elif check_platform; then
     check_virtualization
     check_build_tools
@@ -796,7 +809,7 @@ doctor_main() {
   echo ""
   # mise run deps installs everything the platform hints below name.
   # On Windows it does so for the boxes that are built there.
-  if [ "$ERRORS" -gt 0 ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ] &&
+  if [ "$ERRORS" -gt 0 ] && [ "$HYPERV_STATE" != none ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ] &&
     { [ "$HOST_OS" != windows ] || [ "$(echo ${PROVIDERS:-})" = wsl2 ] ||
       { [ "$(echo ${PROVIDERS:-})" = hyperv ] && [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; }; }; then
     FIXES=("mise run deps   # installs what is missing below, for this platform" ${FIXES[@]+"${FIXES[@]}"})
