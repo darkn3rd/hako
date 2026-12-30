@@ -1,0 +1,1313 @@
+<#
+.SYNOPSIS
+  Sets up a Windows machine for building hako boxes.
+
+.DESCRIPTION
+  Every step looks at the machine first and only changes what is missing, so
+  the script can be run again at any time. If Windows has to restart, or
+  another account is to be set up, a scheduled task continues when that
+  account signs in, and removes itself when everything is done.
+
+  See README.md in this directory for the configuration file.
+
+.PARAMETER Config
+  The YAML configuration. Default: windows-build-setup.yaml next to the
+  script, or the built-in defaults if there is none.
+
+.PARAMETER DryRun
+  Show what would change, and change nothing. Doesn't need elevation.
+
+.PARAMETER NoRestart
+  Don't restart Windows; say that it is needed.
+
+.PARAMETER Resume
+  Used by the scheduled task.
+#>
+[CmdletBinding()]
+param(
+  [string]$Config,
+  [switch]$DryRun,
+  [switch]$NoRestart,
+  [switch]$Resume
+)
+
+# Keep this file ASCII and compatible with Windows PowerShell 5.1, which is
+# all that a new machine has.
+$ErrorActionPreference = 'Stop'
+
+$StateDir = Join-Path $env:ProgramData 'hako\windows-build-setup'
+$Marker = 'Managed by hako windows-build-setup.ps1'
+$AdminsSid = 'S-1-5-32-544'
+$SshDir = Join-Path $env:SystemRoot 'System32\OpenSSH'
+$script:Results = @()
+$script:RebootNeeded = $false
+$script:NativeExit = 0
+
+# --- Configuration ----------------------------------------------------------
+
+function Get-DefaultConfig {
+  $commands = 'vagrant', 'packer', 'gh', 'VBoxManage'
+  [ordered]@{
+    packages = [ordered]@{
+      choco = @('gh', 'mise', 'packer', 'vagrant', 'gsudo')
+    }
+    virtualization = [ordered]@{
+      hyperv = $true; wsl2 = $true; virtualbox = $true
+    }
+    accounts = @()
+    posix_env = [ordered]@{
+      msys2 = [ordered]@{
+        enabled = $true
+        root = 'C:\tools\msys64'
+        packages = @('make', 'openssh', 'perl', 'jq', 'git')
+        windows_path = 'minimal'
+        windows_commands = $commands
+        extra_path = @()
+        unset_env = @()
+        share = [ordered]@{ method = 'junction'; paths = @('.ssh', 'repos') }
+      }
+      cygwin = [ordered]@{
+        enabled = $true
+        root = 'C:\tools\cygwin'
+        mirror = 'https://mirrors.kernel.org/sourceware/cygwin/'
+        tools = @('apt-cyg')
+        packages = @('make', 'openssh', 'perl', 'jq', 'git')
+        windows_path = 'minimal'
+        windows_commands = $commands
+        extra_path = @()
+        unset_env = @()
+        share = [ordered]@{ method = 'fstab'; paths = @('.ssh', 'repos') }
+      }
+      git_bash = [ordered]@{ enabled = $false }
+    }
+    sshd = [ordered]@{
+      enabled = $false
+      firewall_profiles = @('Domain', 'Private')
+      authorized_keys = @()
+      config = [ordered]@{}
+    }
+    ssh_key = [ordered]@{
+      enabled = $true; type = 'ed25519'; comment = $null; path = $null
+    }
+    git = [ordered]@{ config = [ordered]@{} }
+    github = [ordered]@{
+      add_ssh_key = $false
+      title = '{{ computer_name }}-{{ user_name }}'
+    }
+    repo = [ordered]@{
+      url = 'https://github.com/darkn3rd/hako.git'
+      path = '{{ home }}\repos\hako'
+    }
+    restart = [ordered]@{ delay = 60 }
+  }
+}
+
+# A new machine has no YAML parser, and a dry run shouldn't install one. This
+# reads the part of YAML that the configuration needs: nested maps, lists of
+# plain values, quotes and comments. Anything else is an error, never a guess.
+function ConvertFrom-SimpleYaml([string[]]$Lines) {
+  $script:YamlTokens = @()
+  $script:YamlPos = 0
+  $number = 0
+  foreach ($line in $Lines) {
+    $number++
+    $body = Remove-YamlComment $line
+    if (-not $body.Trim() -or $body.Trim() -eq '---') { continue }
+    $indent = $body.Length - $body.TrimStart(' ').Length
+    if ($body[$indent] -eq "`t") {
+      throw "line ${number}: indent with spaces, not tabs"
+    }
+    $script:YamlTokens += [pscustomobject]@{
+      Indent = $indent; Text = $body.Trim(); Line = $number
+    }
+  }
+  if (-not $script:YamlTokens.Count) { return [ordered]@{} }
+  $result = Read-YamlBlock $script:YamlTokens[0].Indent
+  if ($script:YamlPos -lt $script:YamlTokens.Count) {
+    $bad = $script:YamlTokens[$script:YamlPos]
+    throw "line $($bad.Line): the indentation doesn't match"
+  }
+  if ($result -isnot [Collections.IDictionary]) {
+    throw 'the file has to start with a key, not a list'
+  }
+  $result
+}
+
+function Remove-YamlComment([string]$Text) {
+  $quote = $null
+  for ($i = 0; $i -lt $Text.Length; $i++) {
+    $c = $Text[$i]
+    if ($quote) {
+      if ($c -eq '\' -and $quote -eq '"') { $i++ }
+      elseif ($c -eq "'" -and $quote -eq $c -and $i + 1 -lt $Text.Length -and
+        $Text[$i + 1] -eq $c) { $i++ }
+      elseif ($c -eq $quote) { $quote = $null }
+    } elseif ($c -eq "'" -or $c -eq '"') {
+      # An apostrophe inside a word doesn't start a quoted value
+      if ($i -eq 0 -or $Text[$i - 1] -match '[\s\[,:]') { $quote = $c }
+    } elseif ($c -eq '#' -and ($i -eq 0 -or $Text[$i - 1] -match '\s')) {
+      return $Text.Substring(0, $i).TrimEnd()
+    }
+  }
+  $Text.TrimEnd()
+}
+
+function Read-YamlBlock([int]$Indent) {
+  $tokens = $script:YamlTokens
+  if ($tokens[$script:YamlPos].Text -match '^-(\s|$)') {
+    $list = New-Object Collections.ArrayList
+    while ($script:YamlPos -lt $tokens.Count) {
+      $t = $tokens[$script:YamlPos]
+      if ($t.Indent -ne $Indent -or $t.Text -notmatch '^-(\s+(.*))?$') { break }
+      $item = "$($Matches[2])"
+      if (-not $item -or $item -match '^[\w.-]+:(\s|$)' -or
+          $item -match '^-\s') {
+        throw "line $($t.Line): a list can only hold plain values"
+      }
+      [void]$list.Add((ConvertFrom-YamlScalar $item $t.Line))
+      $script:YamlPos++
+    }
+    return , $list.ToArray()
+  }
+  $map = [ordered]@{}
+  while ($script:YamlPos -lt $tokens.Count) {
+    $t = $tokens[$script:YamlPos]
+    if ($t.Indent -ne $Indent) { break }
+    if ($t.Text -notmatch '^([\w.-]+)\s*:(?:\s+(.*))?$') {
+      throw "line $($t.Line): expected 'key: value', got '$($t.Text)'"
+    }
+    $key = $Matches[1]
+    $value = "$($Matches[2])"
+    if ($map.Contains($key)) { throw "line $($t.Line): '$key' is there twice" }
+    $script:YamlPos++
+    if ($value) {
+      $map[$key] = ConvertFrom-YamlScalar $value $t.Line
+      continue
+    }
+    $map[$key] = $null
+    if ($script:YamlPos -lt $tokens.Count) {
+      $next = $tokens[$script:YamlPos]
+      if ($next.Indent -gt $Indent -or
+          ($next.Indent -eq $Indent -and $next.Text -match '^-(\s|$)')) {
+        $map[$key] = Read-YamlBlock $next.Indent
+      }
+    }
+  }
+  $map
+}
+
+function ConvertFrom-YamlScalar([string]$Text, [int]$Line) {
+  if ($Text -match "^'((?:[^']|'')*)'$") { return $Matches[1] -replace "''", "'" }
+  if ($Text -match '^"((?:[^"\\]|\\.)*)"$') {
+    $inner = $Matches[1]
+    if (($inner -replace '\\[\\"]').Contains('\')) {
+      throw "line ${Line}: use single quotes around values with backslashes"
+    }
+    return $inner -replace '\\(.)', '$1'
+  }
+  if ($Text -match '^\[(.*)\]$') {
+    $inner = $Matches[1].Trim()
+    if (-not $inner) { return , @() }
+    if ($inner -match '[\[\]{}''"]') {
+      throw "line ${Line}: write this list with one '- value' per line"
+    }
+    return , @($inner -split '\s*,\s*' | Where-Object { $_ } |
+        ForEach-Object { ConvertFrom-YamlScalar $_ $Line })
+  }
+  if ($Text -match '^\{\{') {
+    throw "line ${Line}: YAML needs quotes here: '$Text'"
+  }
+  if ($Text -match '^[\[\]{}&*!|>%@`"'']') {
+    throw "line ${Line}: this kind of YAML value isn't supported: $Text"
+  }
+  switch ($Text) {
+    'true' { return $true }
+    'false' { return $false }
+    'null' { return $null }
+    '~' { return $null }
+  }
+  $Text
+}
+
+# yes/no stay text in the parser, because sshd_config wants those words
+function Test-On($Value) {
+  if ($Value -is [bool]) { return $Value }
+  if ("$Value" -in 'true', 'yes', 'on') { return $true }
+  if ("$Value" -in 'false', 'no', 'off', '') { return $false }
+  throw "expected true or false, got '$Value'"
+}
+
+# ConvertFrom-Json gives objects; the rest of the script works on maps
+function ConvertTo-Map($Value) {
+  if ($Value -is [Management.Automation.PSCustomObject]) {
+    $map = [ordered]@{}
+    foreach ($p in $Value.PSObject.Properties) {
+      $map[$p.Name] = ConvertTo-Map $p.Value
+    }
+    return $map
+  }
+  if ($Value -is [array]) { return , @($Value) }
+  $Value
+}
+
+# Settings below these keys are passed on, so their names aren't checked
+$FreeForm = 'sshd.config', 'git.config'
+
+function Merge-Config($Default, $User, [string]$Path) {
+  $merged = [ordered]@{}
+  foreach ($key in $Default.Keys) { $merged[$key] = $Default[$key] }
+  foreach ($key in $User.Keys) {
+    $name = if ($Path) { "$Path.$key" } else { $key }
+    $value = $User[$key]
+    if ($Path -in $FreeForm) { $merged[$key] = $value; continue }
+    if (-not $Default.Contains($key)) { throw "unknown setting '$name'" }
+    $old = $Default[$key]
+    if ($old -is [Collections.IDictionary]) {
+      if ($null -eq $value) { continue }
+      if ($value -isnot [Collections.IDictionary]) {
+        throw "'$name' needs settings below it, not a single value"
+      }
+      $merged[$key] = Merge-Config $old $value $name
+    } elseif ($old -is [array]) {
+      if ($value -is [Collections.IDictionary]) { throw "'$name' is a list" }
+      $merged[$key] = @($value | Where-Object { $null -ne $_ })
+    } else {
+      if ($value -is [array] -or $value -is [Collections.IDictionary]) {
+        throw "'$name' takes a single value"
+      }
+      $merged[$key] = $value
+    }
+  }
+  $merged
+}
+
+function Assert-Config($C) {
+  foreach ($section in 'virtualization', 'ssh_key', 'github', 'sshd') {
+    foreach ($key in 'hyperv', 'wsl2', 'virtualbox', 'enabled', 'add_ssh_key') {
+      if ($C[$section].Contains($key)) { [void](Test-On $C[$section][$key]) }
+    }
+  }
+  foreach ($name in $C.accounts) {
+    if ("$name" -notmatch '^[\w.-]{1,20}$') { throw "bad account name '$name'" }
+  }
+  [void](Test-On $C.posix_env.git_bash.enabled)
+  foreach ($name in 'msys2', 'cygwin') {
+    $e = $C.posix_env[$name]
+    [void](Test-On $e.enabled)
+    if ($e.windows_path -notin 'minimal', 'inherit') {
+      throw "posix_env.$name.windows_path: use minimal or inherit"
+    }
+    if ($e.share.method -notin 'junction', 'fstab', 'none') {
+      throw "posix_env.$name.share.method: use junction, fstab or none"
+    }
+    foreach ($p in $e.share.paths) {
+      if ("$p" -match '^[\\/]|:|\.\.' -or -not "$p") {
+        throw "posix_env.$name.share.paths: '$p' isn't a path below home"
+      }
+    }
+    foreach ($w in $e.windows_commands) {
+      if ("$w" -notmatch '^[\w.-]+$') { throw "bad command name '$w'" }
+    }
+    foreach ($v in $e.unset_env) {
+      if ("$v" -notmatch '^[A-Za-z_]\w*$') { throw "bad variable name '$v'" }
+    }
+  }
+  foreach ($p in $C.sshd.firewall_profiles) {
+    if ($p -notin 'Domain', 'Private', 'Public') {
+      throw "sshd.firewall_profiles: use Domain, Private or Public"
+    }
+  }
+  if ("$($C.restart.delay)" -notmatch '^\d+$') {
+    throw 'restart.delay: use a number of seconds'
+  }
+}
+
+function Read-Config([string]$Path) {
+  $user = [ordered]@{}
+  if ($Path) {
+    $Path = (Resolve-Path -LiteralPath $Path).ProviderPath
+    try {
+      if ($Path -like '*.json') {
+        $text = [IO.File]::ReadAllText($Path)
+        $user = ConvertTo-Map (ConvertFrom-Json $text)
+      } else {
+        $user = ConvertFrom-SimpleYaml ([IO.File]::ReadAllLines($Path))
+      }
+      $merged = Merge-Config (Get-DefaultConfig) $user ''
+      Assert-Config $merged
+    } catch {
+      throw "${Path}: $($_.Exception.Message)"
+    }
+  } else {
+    $merged = Get-DefaultConfig
+  }
+  $base = if ($Path) { Split-Path $Path } else { (Get-Location).ProviderPath }
+  $merged.sshd.authorized_keys = @(
+    Read-PublicKeys $merged.sshd.authorized_keys $base)
+  $merged
+}
+
+# Entries are keys, or files with one key per line
+function Read-PublicKeys($Entries, [string]$Base) {
+  $isKey = '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
+  foreach ($entry in $Entries) {
+    if ($entry -match $isKey) { $entry.Trim(); continue }
+    $file = Expand-Template $entry
+    if (-not [IO.Path]::IsPathRooted($file)) { $file = Join-Path $Base $file }
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+      throw "sshd.authorized_keys: no such file: $file"
+    }
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      $line = $line.Trim()
+      if (-not $line -or $line.StartsWith('#')) { continue }
+      if ($line -notmatch $isKey) {
+        throw "${file}: this line isn't a public key: $line"
+      }
+      $line
+    }
+  }
+}
+
+function Expand-Template([string]$Text) {
+  $values = @{
+    home = $env:USERPROFILE
+    user_name = $env:USERNAME
+    computer_name = $env:COMPUTERNAME
+  }
+  foreach ($m in [regex]::Matches($Text, '\{\{\s*(\w+)\s*\}\}')) {
+    $name = $m.Groups[1].Value
+    if (-not $values.ContainsKey($name)) { throw "unknown template '$name'" }
+    $Text = $Text.Replace($m.Value, $values[$name])
+  }
+  $Text
+}
+
+# --- Running steps ----------------------------------------------------------
+
+function Write-Result([string]$Status, [string]$Name, [string]$Note) {
+  $color = @{
+    ok = 'Green'; changed = 'Cyan'; would = 'Cyan'
+    skipped = 'Yellow'; failed = 'Red'
+  }[$Status]
+  Write-Host ('[{0,-7}] ' -f $Status) -ForegroundColor $color -NoNewline
+  Write-Host $Name
+  if ($Note) { Write-Host "          $Note" }
+  $script:Results += [pscustomobject]@{ Status = $Status; Name = $Name }
+}
+
+# Runs $StepSet only if $StepTest says that the step isn't done, then tests
+# again. The long parameter names keep them from hiding the callers' variables
+# inside the script blocks.
+function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
+  [scriptblock]$StepSet) {
+  $rebootBefore = $script:RebootNeeded
+  try {
+    if (& $StepTest) { Write-Result ok $StepName; return }
+    if ($DryRun) { Write-Result would $StepName; return }
+    Write-Host "[...    ] $StepName"
+    & $StepSet | Out-Host
+    $askedForReboot = $script:RebootNeeded -and -not $rebootBefore
+    if (-not $askedForReboot -and -not (& $StepTest)) {
+      throw 'it ran, but the result is not there'
+    }
+    Write-Result changed $StepName
+  } catch {
+    Write-Result failed $StepName $_.Exception.Message
+  }
+}
+
+# Windows PowerShell turns stderr of native programs into errors, so these
+# run them without 'Stop' and look at the exit code instead.
+function Get-NativeOutput([scriptblock]$Command) {
+  $ErrorActionPreference = 'Continue'
+  $global:LASTEXITCODE = 0
+  $output = @(& $Command 2>&1 | ForEach-Object { "$_" })
+  $script:NativeExit = $global:LASTEXITCODE
+  $output
+}
+
+function Invoke-Checked([scriptblock]$Command, [int[]]$Ok = @(0)) {
+  $ErrorActionPreference = 'Continue'
+  $global:LASTEXITCODE = 0
+  & $Command | Out-Host
+  if ($global:LASTEXITCODE -notin $Ok) {
+    throw "exit code $($global:LASTEXITCODE):$Command"
+  }
+}
+
+# For programs that ask questions: they need the console itself
+function Invoke-Interactive([string]$File, [string]$Arguments) {
+  $p = Start-Process -FilePath $File -ArgumentList $Arguments `
+    -NoNewWindow -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode): $File $Arguments" }
+}
+
+function Get-Bash([string]$Root) {
+  foreach ($dir in 'usr\bin', 'bin') {
+    if (Test-Path "$Root\$dir\bash.exe") { return "$Root\$dir\bash.exe" }
+  }
+}
+
+# Runs a script in a login shell. It goes through a file because Windows
+# PowerShell drops the double quotes in arguments of native programs.
+function Invoke-Posix([string]$Root, [string]$Text) {
+  $bash = Get-Bash $Root
+  if (-not $bash) { throw "no bash in $Root" }
+  $file = [IO.Path]::GetTempFileName()
+  try {
+    Write-UnixFile $file $Text
+    Invoke-Interactive $bash ('-l "{0}"' -f $file.Replace('\', '/'))
+  } finally {
+    Remove-Item -LiteralPath $file
+  }
+}
+
+function Write-UnixFile([string]$Path, [string]$Text) {
+  $Text = $Text.Replace("`r`n", "`n")
+  [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+}
+
+# Installers change PATH in the registry, not in this process
+function Update-ProcessPath {
+  $env:Path = @(
+    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    [Environment]::GetEnvironmentVariable('Path', 'User')
+  ) -join ';'
+}
+
+# --- Machine: virtualization ------------------------------------------------
+
+function Get-FeatureState([string]$Name) {
+  (Get-CimInstance Win32_OptionalFeature -Filter "Name='$Name'").InstallState
+}
+
+function Install-Feature([string]$Name, [string]$Label) {
+  if ($null -eq (Get-FeatureState $Name)) {
+    Write-Result skipped $Label "This Windows edition doesn't have $Name."
+    return
+  }
+  Invoke-Step $Label { (Get-FeatureState $Name) -eq 1 } {
+    $type = (Get-CimInstance Win32_OperatingSystem).ProductType
+    if ($Name -eq 'Microsoft-Hyper-V' -and $type -ne 1) {
+      $r = Install-WindowsFeature Hyper-V -IncludeManagementTools
+      if ("$($r.RestartNeeded)" -ne 'No') { $script:RebootNeeded = $true }
+    } else {
+      $r = Enable-WindowsOptionalFeature -Online -All -NoRestart `
+        -FeatureName $Name
+      if ($r.RestartNeeded) { $script:RebootNeeded = $true }
+    }
+  }
+}
+
+# Once a hypervisor runs, the CPU values read False, so ask for that first
+function Test-CpuVirtualization {
+  if ((Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { return $true }
+  $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+  [bool]$cpu.VirtualizationFirmwareEnabled
+}
+
+function Install-Virtualization($C) {
+  $v = $C.virtualization
+  $hyperv = Test-On $v.hyperv
+  $wsl2 = Test-On $v.wsl2
+  $vbox = Test-On $v.virtualbox
+  if (-not ($hyperv -or $wsl2 -or $vbox)) { return }
+  if (-not (Test-CpuVirtualization)) {
+    Write-Result failed 'CPU virtualization' `
+      'Turn on VT-x or AMD-V in the BIOS (in a VM: nested virtualization).'
+    return
+  }
+  if ($hyperv) { Install-Feature 'Microsoft-Hyper-V' 'Hyper-V' }
+  # WSL2 needs only this one. Microsoft-Windows-Subsystem-Linux is for WSL1.
+  if ($wsl2) { Install-Feature 'VirtualMachinePlatform' 'WSL2: VM platform' }
+  if ($vbox) {
+    # Without it VirtualBox stops with VERR_NEM_NOT_AVAILABLE beside Hyper-V
+    if ($hyperv -or $wsl2) {
+      Install-Feature 'HypervisorPlatform' 'VirtualBox beside Hyper-V'
+    }
+    # Often installed without Chocolatey, so look for the program itself
+    if (Find-WindowsCommand 'VBoxManage') { Write-Result ok 'VirtualBox' }
+    else { Install-ChocoPackage 'virtualbox' }
+  }
+}
+
+# --- Machine: packages ------------------------------------------------------
+
+function Get-Choco {
+  $exe = Join-Path $env:ProgramData 'chocolatey\bin\choco.exe'
+  if (Test-Path $exe) { $exe }
+}
+
+function Install-Choco {
+  Invoke-Step 'Chocolatey' { [bool](Get-Choco) } {
+    Set-ExecutionPolicy Bypass -Scope Process -Force
+    [Net.ServicePointManager]::SecurityProtocol =
+      [Net.ServicePointManager]::SecurityProtocol -bor 3072
+    $url = 'https://community.chocolatey.org/install.ps1'
+    Invoke-Expression (New-Object Net.WebClient).DownloadString($url)
+    Update-ProcessPath
+  }
+}
+
+function Get-ChocoInstalled {
+  if (-not $script:ChocoInstalled) {
+    $choco = Get-Choco
+    $script:ChocoInstalled = @(
+      if ($choco) {
+        Get-NativeOutput { & $choco list --limit-output } |
+          ForEach-Object { ($_ -split '\|')[0] }
+      })
+  }
+  $script:ChocoInstalled
+}
+
+function Install-ChocoPackage([string]$Name) {
+  Invoke-Step "choco: $Name" { (Get-ChocoInstalled) -contains $Name } {
+    $choco = Get-Choco
+    if (-not $choco) { throw 'Chocolatey is not installed' }
+    # 3010 and 1641: installed, but Windows has to restart
+    Invoke-Checked { & $choco install -y --no-progress $Name } 0, 3010, 1641
+    if ($global:LASTEXITCODE -ne 0) { $script:RebootNeeded = $true }
+    $script:ChocoInstalled = $null
+    Update-ProcessPath
+  }
+}
+
+# --- Machine: accounts ------------------------------------------------------
+
+function Install-Account([string]$Name) {
+  Invoke-Step "account: $Name" {
+    $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
+    [bool]($user -and (Get-LocalGroupMember -SID $AdminsSid |
+          Where-Object { $_.SID -eq $user.SID }))
+  } {
+    $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
+    if (-not $user) {
+      $user = New-LocalUser -Name $Name -NoPassword -AccountNeverExpires
+      Set-LocalUser -Name $Name -PasswordNeverExpires $true
+    }
+    if (-not (Get-LocalGroupMember -SID $AdminsSid |
+          Where-Object { $_.SID -eq $user.SID })) {
+      Add-LocalGroupMember -SID $AdminsSid -Member $Name
+    }
+  }
+}
+
+# --- Machine: OpenSSH -------------------------------------------------------
+
+function Install-OpenSsh([string]$Part, [string]$Exe) {
+  Invoke-Step "OpenSSH $Part" { Test-Path "$SshDir\$Exe" } {
+    $r = Get-WindowsCapability -Online -Name "OpenSSH.$Part*" |
+      Add-WindowsCapability -Online
+    if ($r.RestartNeeded) { $script:RebootNeeded = $true }
+  }
+}
+
+# sshd uses the first value it finds, and everything after a Match line
+# belongs to that Match, so settings go above it.
+function Set-SshdOptions([string[]]$Lines, $Settings) {
+  $list = New-Object Collections.ArrayList
+  foreach ($line in $Lines) { [void]$list.Add($line) }
+  foreach ($key in $Settings.Keys) {
+    $value = $Settings[$key]
+    if ($value -is [bool]) { $value = if ($value) { 'yes' } else { 'no' } }
+    $name = [regex]::Escape($key)
+    $end = $list.Count
+    $active = -1
+    $comment = -1
+    for ($i = 0; $i -lt $list.Count; $i++) {
+      if ($list[$i] -match '^\s*Match\s') { $end = $i; break }
+      if ($active -lt 0 -and $list[$i] -match "^\s*$name\s") { $active = $i }
+      if ($comment -lt 0 -and $list[$i] -match "^\s*#\s*$name\s+\S+\s*$") {
+        $comment = $i
+      }
+    }
+    if ($active -ge 0) {
+      if ($list[$active] -notmatch
+        "^\s*$name\s+$([regex]::Escape("$value"))\s*$") {
+        $list[$active] = "$key $value"
+      }
+    } elseif ($comment -ge 0) { $list[$comment] = "$key $value" }
+    else { $list.Insert($end, "$key $value") }
+  }
+  , [string[]]$list.ToArray()
+}
+
+function Install-Sshd($C) {
+  $s = $C.sshd
+  $conf = Join-Path $env:ProgramData 'ssh\sshd_config'
+  $auth = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
+  Install-OpenSsh 'Server' 'sshd.exe'
+
+  Invoke-Step 'sshd: service' {
+    $svc = Get-Service sshd -ErrorAction SilentlyContinue
+    [bool]($svc -and $svc.Status -eq 'Running' -and
+      $svc.StartType -eq 'Automatic')
+  } {
+    Set-Service -Name sshd -StartupType Automatic
+    Start-Service sshd
+  }
+
+  $rule = 'OpenSSH-Server-In-TCP'
+  Invoke-Step "sshd: firewall ($($s.firewall_profiles -join ', '))" {
+    $r = Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue
+    if (-not $r -or "$($r.Enabled)" -ne 'True') { return $false }
+    $have = "$($r.Profile)" -split ',\s*'
+    $missing = @($s.firewall_profiles | Where-Object { $have -notcontains $_ })
+    $have -contains 'Any' -or -not $missing.Count
+  } {
+    if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
+      Set-NetFirewallRule -Name $rule -Enabled True `
+        -Profile $s.firewall_profiles
+    } else {
+      New-NetFirewallRule -Name $rule -DisplayName 'OpenSSH SSH Server' `
+        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow `
+        -Profile $s.firewall_profiles
+    }
+  }
+
+  # Windows reads this file, not ~\.ssh\authorized_keys, for administrators
+  if ($s.authorized_keys.Count) {
+    Invoke-Step "sshd: $($s.authorized_keys.Count) public keys" {
+      $have = @(Get-Content $auth -ErrorAction SilentlyContinue)
+      -not @($s.authorized_keys | Where-Object { $have -notcontains $_ }).Count
+    } {
+      $have = @(Get-Content $auth -ErrorAction SilentlyContinue)
+      $all = @($have + $s.authorized_keys | Where-Object { "$_".Trim() } |
+          Select-Object -Unique)
+      [IO.File]::WriteAllLines($auth, [string[]]$all)
+      Invoke-Checked {
+        icacls.exe $auth /inheritance:r /grant "*${AdminsSid}:F" `
+          '*S-1-5-18:F'
+      }
+    }
+  }
+
+  if ($s.config.Count) {
+    Invoke-Step 'sshd: sshd_config' {
+      if (-not (Test-Path $conf)) { return $false }
+      $old = [IO.File]::ReadAllLines($conf)
+      ($old -join "`n") -ceq ((Set-SshdOptions $old $s.config) -join "`n")
+    } {
+      if ("$($s.config['PasswordAuthentication'])" -in 'no', 'False' -and
+        -not (Get-Content $auth -ErrorAction SilentlyContinue)) {
+        throw 'not turning off passwords: there are no public keys yet'
+      }
+      $new = Set-SshdOptions ([IO.File]::ReadAllLines($conf)) $s.config
+      $try = "$conf.hako-new"
+      [IO.File]::WriteAllLines($try, $new)
+      try { Invoke-Checked { & "$SshDir\sshd.exe" -t -f $try } }
+      finally { Remove-Item -LiteralPath $try }
+      Copy-Item $conf "$conf.hako-bak" -Force
+      [IO.File]::WriteAllLines($conf, $new)
+      Restart-Service sshd
+    }
+  }
+}
+
+# --- Machine: MSYS2 and Cygwin ----------------------------------------------
+
+function Install-Msys2($E) {
+  Install-ChocoPackage 'msys2'
+  $names = $E.packages -join ' '
+  if (-not $names) { return }
+  Invoke-Step "msys2: $names" {
+    if (-not (Test-Path "$($E.root)\usr\bin\pacman.exe")) { return $false }
+    [void](Get-NativeOutput {
+        & "$($E.root)\usr\bin\pacman.exe" -Q @($E.packages) })
+    $script:NativeExit -eq 0
+  } {
+    # An update of the core packages ends the shell, so it takes two rounds
+    foreach ($round in 1, 2) {
+      try { Invoke-Posix $E.root 'pacman -Syu --noconfirm' }
+      catch { if ($round -eq 2) { throw } }
+    }
+    Invoke-Posix $E.root "pacman -S --needed --noconfirm $names"
+  }
+}
+
+function Install-Cygwin($E) {
+  Install-ChocoPackage 'cygwin'
+  if ($E.packages.Count) {
+    Invoke-Step "cygwin: $($E.packages -join ' ')" {
+      $db = "$($E.root)\etc\setup\installed.db"
+      if (-not (Test-Path $db)) { return $false }
+      $have = Get-Content $db | ForEach-Object { ($_ -split ' ')[0] }
+      -not @($E.packages | Where-Object { $have -notcontains $_ }).Count
+    } {
+      $options = '--quiet-mode --no-shortcuts --root "{0}" ' +
+        '--local-package-dir "{0}\packages" --site "{1}" --packages {2}'
+      $p = Start-Process "$($E.root)\cygwinsetup.exe" -Wait -PassThru `
+        -ArgumentList ($options -f $E.root, $E.mirror, ($E.packages -join ','))
+      if ($p.ExitCode -ne 0) { throw "cygwinsetup: exit code $($p.ExitCode)" }
+    }
+  }
+  foreach ($tool in $E.tools) { Install-ChocoPackage $tool }
+}
+
+# Runs from /etc/profile, after it has set PATH
+function Get-ProfileText($E) {
+  $text = "# $Marker. Changes are overwritten.`n"
+  if ($E.windows_path -eq 'minimal') {
+    $text += @'
+
+# Drop the Windows directories from PATH, then add the system ones at the end,
+# so that programs of this environment are always found first.
+_hako_drive=$(cygpath -u 'C:\')
+_hako_drive=${_hako_drive%/}
+_hako_drive=${_hako_drive%/?}
+_hako_root=$(cygpath -u "$SYSTEMROOT")
+_hako_path=
+_hako_ifs=$IFS
+IFS=:
+set -f
+for _hako_dir in $PATH; do
+  case $_hako_dir in
+    "$_hako_drive"/[A-Za-z] | "$_hako_drive"/[A-Za-z]/*) ;;
+    *) _hako_path=${_hako_path:+$_hako_path:}$_hako_dir ;;
+  esac
+done
+set +f
+IFS=$_hako_ifs
+PATH=$_hako_path:$_hako_root/System32:$_hako_root:$_hako_root/System32/Wbem
+PATH=$PATH:$_hako_root/System32/WindowsPowerShell/v1.0
+unset _hako_drive _hako_root _hako_path _hako_ifs _hako_dir
+
+'@.Replace("`r`n", "`n")
+  }
+  foreach ($dir in $E.extra_path) {
+    $quoted = $dir.Replace("'", "'\''")
+    $text += "PATH=`$PATH:`$(cygpath -u '$quoted')`n"
+  }
+  $text += "export PATH`n"
+  if ($E.unset_env.Count) { $text += "unset $($E.unset_env -join ' ')`n" }
+  $text
+}
+
+function Find-WindowsCommand([string]$Name) {
+  $found = Get-Command "$Name.exe" -CommandType Application `
+    -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($found) { return $found.Source }
+  # Its installer doesn't add it to PATH
+  $vbox = "$env:ProgramFiles\Oracle\VirtualBox\$Name.exe"
+  if (Test-Path $vbox) { return $vbox }
+}
+
+function Test-Managed([string]$Path) {
+  [bool](Select-String -LiteralPath $Path -Pattern $Marker -SimpleMatch -Quiet)
+}
+
+# The files as they should be: path below the root -> text
+function Get-PosixFiles($E) {
+  $files = [ordered]@{ 'etc\profile.d\zz-hako.sh' = Get-ProfileText $E }
+  foreach ($name in $E.windows_commands) {
+    $exe = Find-WindowsCommand $name
+    if (-not $exe) { continue }
+    $exe = $exe.Replace('\', '/').Replace("'", "'\''")
+    $files["usr\local\bin\$name"] =
+      "#!/bin/sh`n# $Marker`nexec '$exe' `"`$@`"`n"
+  }
+  $files
+}
+
+function Set-PosixPath([string]$Name, $E) {
+  foreach ($command in $E.windows_commands) {
+    if (-not (Find-WindowsCommand $command)) {
+      Write-Result skipped "${Name}: command $command" 'Not found in Windows.'
+    }
+  }
+  # Cygwin inherits the Windows PATH by itself; MSYS2 has to be told
+  if ($Name -eq 'msys2' -and $E.windows_path -eq 'inherit') {
+    Invoke-Step 'msys2: MSYS2_PATH_TYPE=inherit' {
+      [Environment]::GetEnvironmentVariable('MSYS2_PATH_TYPE', 'Machine') -eq
+        'inherit'
+    } {
+      [Environment]::SetEnvironmentVariable('MSYS2_PATH_TYPE', 'inherit',
+        'Machine')
+    }
+  }
+  $files = Get-PosixFiles $E
+  $bin = "$($E.root)\usr\local\bin"
+  $stale = {
+    Get-ChildItem $bin -File -ErrorAction SilentlyContinue | Where-Object {
+      -not $files.Contains("usr\local\bin\$($_.Name)") -and
+      (Test-Managed $_.FullName)
+    }
+  }
+  Invoke-Step "${Name}: PATH ($($E.windows_path)) and Windows commands" {
+    foreach ($f in $files.Keys) {
+      $path = Join-Path $E.root $f
+      if (-not (Test-Path $path) -or
+        [IO.File]::ReadAllText($path) -cne $files[$f]) { return $false }
+    }
+    -not @(& $stale).Count
+  } {
+    if (-not (Get-Bash $E.root)) { throw "$Name isn't installed" }
+    $chmod = ''
+    foreach ($f in $files.Keys) {
+      $path = Join-Path $E.root $f
+      if ((Test-Path $path) -and -not (Test-Managed $path)) {
+        throw "$path is yours, not the script's: rename or remove it"
+      }
+      [void](New-Item -ItemType Directory -Force (Split-Path $path))
+      # After chmod in Cygwin, Windows may delete the file but not write to it
+      [IO.File]::Delete($path)
+      Write-UnixFile $path $files[$f]
+      $chmod += "chmod 755 '/$($f.Replace('\', '/'))'`n"
+    }
+    foreach ($old in @(& $stale)) { [IO.File]::Delete($old.FullName) }
+    Invoke-Posix $E.root "set -e`n$chmod"
+  }
+}
+
+# --- Account: shared directories --------------------------------------------
+
+function Get-EnabledEnvs($C) {
+  foreach ($name in 'msys2', 'cygwin') {
+    if (Test-On $C.posix_env[$name].enabled) { $name }
+  }
+}
+
+function Get-Link([string]$Path) {
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if ($item -and $item.LinkType) { @($item.Target)[0] }
+}
+
+# Makes room for a link or a mount. Never deletes a file, and only removes
+# links that lead to the shared directory.
+function Clear-SharePath([string]$Path, [string]$Real) {
+  if (-not (Test-Path -LiteralPath $Path)) { return }
+  $target = Get-Link $Path
+  if ($target) {
+    if ($target.TrimEnd('\') -ne $Real) {
+      throw "$Path is a link to $target, not to $Real"
+    }
+  } elseif (@(Get-ChildItem -LiteralPath $Path -Force).Count) {
+    throw "$Path has files in it. Move them to $Real, then run this again."
+  }
+  # Fails on a directory with files, and removes a junction, not its target
+  [IO.Directory]::Delete($Path, $false)
+}
+
+function Get-FstabLine([string]$Rel) {
+  $from = "$env:USERPROFILE\$Rel".Replace('\', '/').Replace(' ', '\040')
+  $to = "/home/$env:USERNAME/$Rel".Replace('\', '/').Replace(' ', '\040')
+  # noacl keeps the permissions that Windows gives new files. With the ones
+  # that Cygwin writes, the ssh of Windows refuses to use a key.
+  "$from $to ntfs binary,posix=0,noacl,user 0 0"
+}
+
+# The account's own fstab, with our lines between two comments
+function Set-FstabBlock([string]$Text, [string[]]$Lines) {
+  $begin = "# BEGIN $Marker"
+  $end = "# END $Marker"
+  $pattern = '(?ms)^' + [regex]::Escape($begin) + '.*?^' +
+    [regex]::Escape($end) + '\n?'
+  $rest = [regex]::Replace($Text.Replace("`r`n", "`n"), $pattern, '')
+  if (-not $Lines.Count) { return $rest }
+  if ($rest -and -not $rest.EndsWith("`n")) { $rest += "`n" }
+  $rest + (@($begin) + $Lines + $end -join "`n") + "`n"
+}
+
+function Set-Share([string]$Name, $E) {
+  $method = $E.share.method
+  $envHome = "$($E.root)\home\$env:USERNAME"
+
+  # A login shell often creates it, but MSYS2 only for the first account
+  Invoke-Step "${Name}: home directory" { Test-Path $envHome } {
+    Invoke-Posix $E.root @'
+set -e
+if [ ! -d ~ ]; then
+  mkdir -p ~
+  if [ -d /etc/skel ]; then cp -r /etc/skel/. ~/; fi
+fi
+'@
+  }
+  if ($method -eq 'none') { return }
+
+  foreach ($rel in $E.share.paths) {
+    $rel = $rel.Replace('/', '\')
+    $real = Join-Path $env:USERPROFILE $rel
+    $path = Join-Path $envHome $rel
+    Invoke-Step "${Name}: ~/$($rel.Replace('\', '/')) ($method)" {
+      if (-not (Test-Path $real) -or (Get-Link $real)) { return $false }
+      if ($method -eq 'junction') { return (Get-Link $path) -eq $real }
+      (Test-Path $path) -and -not (Get-Link $path) -and
+        -not @(Get-ChildItem -LiteralPath $path -Force).Count
+    } {
+      $target = Get-Link $real
+      if ($target) {
+        throw "$real is itself a link, to $target. Move the files to $real."
+      }
+      [void](New-Item -ItemType Directory -Force $real)
+      Clear-SharePath $path $real
+      if ($method -eq 'junction') {
+        [void](New-Item -ItemType Directory -Force (Split-Path $path))
+        [void](New-Item -ItemType Junction -Path $path -Target $real)
+      } else {
+        [void](New-Item -ItemType Directory -Force $path)
+      }
+    }
+  }
+
+  # Both read /etc/fstab.d/<account>, so nobody edits the shared /etc/fstab
+  $fstab = "$($E.root)\etc\fstab.d\$env:USERNAME"
+  $lines = @(if ($method -eq 'fstab') {
+      $E.share.paths | ForEach-Object { Get-FstabLine $_.Replace('/', '\') }
+    })
+  $old = if (Test-Path $fstab) { [IO.File]::ReadAllText($fstab) } else { '' }
+  if (-not $lines.Count -and -not $old.Contains($Marker)) { return }
+  Invoke-Step "${Name}: fstab.d/$env:USERNAME" {
+    $now = if (Test-Path $fstab) { [IO.File]::ReadAllText($fstab) } else { '' }
+    $now -ceq (Set-FstabBlock $now $lines)
+  } {
+    [void](New-Item -ItemType Directory -Force (Split-Path $fstab))
+    Write-UnixFile $fstab (Set-FstabBlock $old $lines)
+    Write-Host "Close all $Name programs, so that the change is read."
+  }
+}
+
+# --- Account: key, git, GitHub, repository ----------------------------------
+
+function Get-FlatSettings($Map, [string]$Prefix) {
+  foreach ($key in $Map.Keys) {
+    $name = if ($Prefix) { "$Prefix.$key" } else { $key }
+    $value = $Map[$key]
+    if ($value -is [Collections.IDictionary]) { Get-FlatSettings $value $name }
+    elseif ($null -ne $value) {
+      if ($value -is [bool]) { $value = "$value".ToLower() }
+      [pscustomobject]@{ Name = $name; Value = "$value" }
+    }
+  }
+}
+
+function Get-KeyPath($C) {
+  if ($C.ssh_key.path) { return Expand-Template $C.ssh_key.path }
+  "$env:USERPROFILE\.ssh\id_$($C.ssh_key.type)"
+}
+
+function New-SshKey($C) {
+  $path = Get-KeyPath $C
+  Invoke-Step "ssh key: $path" { Test-Path -LiteralPath $path } {
+    $comment = $C.ssh_key.comment
+    if (-not $comment) { $comment = "$env:USERNAME@$env:COMPUTERNAME" }
+    [void](New-Item -ItemType Directory -Force (Split-Path $path))
+    # Asks for a passphrase. The one of Windows sets permissions that all
+    # three environments accept.
+    Invoke-Interactive "$SshDir\ssh-keygen.exe" (
+      '-t {0} -C "{1}" -f "{2}"' -f $C.ssh_key.type, $comment, $path)
+  }
+}
+
+function Find-Git($C) {
+  foreach ($name in Get-EnabledEnvs $C) {
+    foreach ($dir in 'usr\bin', 'bin') {
+      $exe = "$($C.posix_env[$name].root)\$dir\git.exe"
+      if (Test-Path $exe) { return $exe }
+    }
+  }
+  $found = Get-Command git.exe -ErrorAction SilentlyContinue
+  if ($found) { $found.Source }
+}
+
+function Set-GitConfig($C) {
+  $settings = @(Get-FlatSettings $C.git.config '')
+  if (-not $settings.Count) {
+    Write-Result skipped 'git config' 'No git.config in the configuration.'
+    return
+  }
+  # Each environment reads the .gitconfig in its own home directory
+  $homes = [ordered]@{ windows = $env:USERPROFILE }
+  foreach ($name in Get-EnabledEnvs $C) {
+    $homes[$name] = "$($C.posix_env[$name].root)\home\$env:USERNAME"
+  }
+  $git = Find-Git $C
+  foreach ($name in $homes.Keys) {
+    $file = "$($homes[$name])\.gitconfig"
+    Invoke-Step "${name}: git config" {
+      if (-not $git) { return $false }
+      foreach ($s in $settings) {
+        $have = Get-NativeOutput { & $git config --file $file --get $s.Name }
+        if ($script:NativeExit -ne 0 -or "$have" -cne $s.Value) {
+          return $false
+        }
+      }
+      $true
+    } {
+      if (-not $git) { throw 'no git found' }
+      foreach ($s in $settings) {
+        Invoke-Checked { & $git config --file $file $s.Name $s.Value }
+      }
+    }
+  }
+}
+
+function Add-GitHubKey($C) {
+  $pub = "$(Get-KeyPath $C).pub"
+  $title = Expand-Template $C.github.title
+  Invoke-Step "GitHub: ssh key '$title'" {
+    $gh = Find-WindowsCommand 'gh'
+    if (-not $gh -or -not (Test-Path $pub)) { return $false }
+    $login = Get-NativeOutput { & $gh api user --jq .login }
+    if ($script:NativeExit -ne 0) { return $false }
+    $keys = Get-NativeOutput { & $gh api "users/$login/keys" --jq '.[].key' }
+    if ($script:NativeExit -ne 0) { return $false }
+    $mine = ((Get-Content $pub -TotalCount 1) -split '\s+')[0..1] -join ' '
+    $keys -contains $mine
+  } {
+    $gh = Find-WindowsCommand 'gh'
+    if (-not $gh) { throw 'gh is not installed: add it to packages' }
+    if (-not (Test-Path $pub)) { throw "no public key: $pub" }
+    [void](Get-NativeOutput { & $gh auth status --hostname github.com })
+    $scope = '--hostname github.com --scopes admin:public_key'
+    if ($script:NativeExit -ne 0) {
+      Invoke-Interactive $gh "auth login $scope --git-protocol ssh --skip-ssh-key"
+    }
+    $add = 'ssh-key add "{0}" --title "{1}"' -f $pub, $title
+    try { Invoke-Interactive $gh $add }
+    catch {
+      # Signed in, but without permission to add keys
+      Invoke-Interactive $gh "auth refresh $scope"
+      Invoke-Interactive $gh $add
+    }
+  }
+}
+
+function Copy-Repo($C) {
+  if (-not $C.repo.url) { return }
+  $path = Expand-Template $C.repo.path
+  Invoke-Step "repo: $path" { Test-Path "$path\.git" } {
+    if ((Test-Path $path) -and @(Get-ChildItem $path -Force).Count) {
+      throw "$path has files in it, but isn't a git repository"
+    }
+    [void](New-Item -ItemType Directory -Force (Split-Path $path))
+    # fileMode: the environments disagree about the executable bit, and git
+    # would report that as changes
+    $root = $null
+    foreach ($name in Get-EnabledEnvs $C) {
+      $try = $C.posix_env[$name].root
+      if ((Test-Path "$try\usr\bin\git.exe") -or
+        (Test-Path "$try\bin\git.exe")) { $root = $try; break }
+    }
+    if ($root) {
+      $env:HAKO_REPO_URL = $C.repo.url
+      $env:HAKO_REPO_PATH = $path
+      Invoke-Posix $root @'
+set -e
+git clone -c core.fileMode=false "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH")"
+'@
+    } else {
+      $git = Find-Git $C
+      if (-not $git) { throw 'no git found' }
+      Invoke-Interactive $git ('clone -c core.fileMode=false "{0}" "{1}"' -f
+        $C.repo.url, $path)
+    }
+  }
+}
+
+function Install-Wsl {
+  Invoke-Step 'WSL2' {
+    $env:WSL_UTF8 = '1'
+    [void](Get-NativeOutput { wsl.exe --version })
+    $script:NativeExit -eq 0
+  } {
+    Invoke-Interactive "$env:SystemRoot\System32\wsl.exe" `
+      '--install --no-distribution'
+  }
+}
+
+# --- Continuing after a restart ---------------------------------------------
+
+function Get-TaskName([string]$Account) { "hako-windows-build-setup-$Account" }
+
+# The task runs elevated, so only administrators may write what it runs
+function Save-State($C) {
+  [void](New-Item -ItemType Directory -Force $StateDir)
+  Invoke-Checked {
+    icacls.exe $StateDir /setowner "*$AdminsSid" /T /C /Q
+    icacls.exe $StateDir /inheritance:r /grant:r "*${AdminsSid}:(OI)(CI)F" `
+      '*S-1-5-18:(OI)(CI)F' /Q
+  }
+  $copy = Join-Path $StateDir 'windows-build-setup.ps1'
+  if ($PSCommandPath -ne $copy) {
+    Copy-Item -LiteralPath $PSCommandPath $copy -Force
+  }
+  Write-UnixFile (Join-Path $StateDir 'config.json') (Get-ConfigJson $C)
+  Invoke-Checked { icacls.exe "$StateDir\*" /reset /T /Q }
+}
+
+function Get-ConfigJson($C) { ConvertTo-Json $C -Depth 10 }
+
+# Not JSON: Windows PowerShell and PowerShell 7 write it differently
+function Get-Canonical($Value) {
+  if ($Value -is [Collections.IDictionary]) {
+    $parts = foreach ($k in $Value.Keys) { "${k}=$(Get-Canonical $Value[$k])" }
+    return "{$($parts -join "`n")}"
+  }
+  if ($Value -is [array]) {
+    $parts = foreach ($v in $Value) { Get-Canonical $v }
+    return "[$($parts -join "`n")]"
+  }
+  "$Value"
+}
+
+function Get-ConfigHash($C) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $text = Get-Canonical $C
+  $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))
+  [BitConverter]::ToString($bytes).Replace('-', '')
+}
+
+function Test-AccountDone($C, [string]$Account) {
+  $file = Join-Path $StateDir "done-$Account"
+  (Test-Path $file) -and
+    [IO.File]::ReadAllText($file) -eq (Get-ConfigHash $C)
+}
+
+function Register-Resume($C, [string]$Account) {
+  $name = Get-TaskName $Account
+  Invoke-Step "continue when $Account signs in" {
+    [bool](Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)
+  } {
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" ' +
+      '-Config "{1}" -Resume'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
+      $arguments -f (Join-Path $StateDir 'windows-build-setup.ps1'),
+      (Join-Path $StateDir 'config.json'))
+    $user = "$env:COMPUTERNAME\$Account"
+    $principal = New-ScheduledTaskPrincipal -UserId $user `
+      -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
+      -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName $name -Action $action `
+      -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) `
+      -Principal $principal -Settings $settings
+  }
+}
+
+# A feature that waits for a restart can look finished, so remember it
+function Get-BootTime {
+  (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
+}
+
+function Test-RestartPending {
+  $file = Join-Path $StateDir 'restart-needed'
+  (Test-Path $file) -and [IO.File]::ReadAllText($file) -eq (Get-BootTime)
+}
+
+# --- Main -------------------------------------------------------------------
+
+function Install-Machine($C) {
+  Install-Choco
+  Install-Virtualization $C
+  foreach ($name in $C.packages.choco) { Install-ChocoPackage $name }
+  if (Test-On $C.posix_env.git_bash.enabled) { Install-ChocoPackage 'git' }
+  foreach ($name in $C.accounts) { Install-Account $name }
+  Install-OpenSsh 'Client' 'ssh-keygen.exe'
+  if (Test-On $C.sshd.enabled) { Install-Sshd $C }
+  $e = $C.posix_env
+  if (Test-On $e.msys2.enabled) { Install-Msys2 $e.msys2 }
+  if (Test-On $e.cygwin.enabled) { Install-Cygwin $e.cygwin }
+  foreach ($name in Get-EnabledEnvs $C) { Set-PosixPath $name $e[$name] }
+}
+
+function Install-ForAccount($C) {
+  if (Test-On $C.virtualization.wsl2) { Install-Wsl }
+  foreach ($name in Get-EnabledEnvs $C) { Set-Share $name $C.posix_env[$name] }
+  if (Test-On $C.ssh_key.enabled) { New-SshKey $C }
+  Set-GitConfig $C
+  if (Test-On $C.github.add_ssh_key) { Add-GitHubKey $C }
+  Copy-Repo $C
+}
+
+function Get-FailedCount {
+  @($script:Results | Where-Object { $_.Status -eq 'failed' }).Count
+}
+
+function Invoke-Main {
+  if (-not $Config) {
+    $beside = Join-Path $PSScriptRoot 'windows-build-setup.yaml'
+    if (Test-Path $beside) { $Config = $beside }
+  }
+  $c = Read-Config $Config
+  $from = if ($Config) { $Config } else { 'built-in defaults' }
+  Write-Host "Configuration: $from"
+
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $admin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $admin -and -not $DryRun) {
+    throw 'Run this in PowerShell as Administrator (or use -DryRun).'
+  }
+  # Set when started from a POSIX shell; it would move their home directories
+  Remove-Item Env:HOME -ErrorAction SilentlyContinue
+
+  Write-Host "`nMachine: $env:COMPUTERNAME"
+  Install-Machine $c
+
+  $me = $env:USERNAME
+  $accounts = @($c.accounts)
+  if (-not $accounts.Count) { $accounts = @($me) }
+  $restart = $script:RebootNeeded -or (Test-RestartPending)
+
+  if ($accounts -contains $me -and -not $restart) {
+    Write-Host "`nAccount: $me"
+    Install-ForAccount $c
+    if (-not $DryRun -and -not (Get-FailedCount)) {
+      Save-State $c
+      Write-UnixFile (Join-Path $StateDir "done-$me") (Get-ConfigHash $c)
+      $task = Get-TaskName $me
+      if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+      }
+    }
+  }
+
+  $later = @($accounts | Where-Object {
+      ($_ -ne $me -or $restart) -and -not (Test-AccountDone $c $_) })
+  if ($later.Count) {
+    Write-Host "`nLater"
+    if (-not $DryRun) { Save-State $c }
+    foreach ($name in $later) { Register-Resume $c $name }
+  }
+
+  Write-Host ''
+  $script:Results | Group-Object Status | Sort-Object Name | ForEach-Object {
+    Write-Host ('{0,4} {1}' -f $_.Count, $_.Name)
+  }
+  if ($DryRun) { Write-Host 'Dry run: nothing was changed.' }
+  elseif ($restart) {
+    [void](New-Item -ItemType Directory -Force $StateDir)
+    Write-UnixFile (Join-Path $StateDir 'restart-needed') (Get-BootTime)
+    $next = "Then sign in as $($later -join ', ') to continue."
+    # A continued run never restarts by itself, so it can't go round in circles
+    if ($NoRestart -or $Resume -or (Get-FailedCount)) {
+      Write-Host "Restart Windows to finish. $next" -ForegroundColor Yellow
+    } else {
+      shutdown.exe /r /t $c.restart.delay /c `
+        "Restarting to finish the hako build setup. $next"
+      Write-Host "Windows restarts in $($c.restart.delay) seconds. $next"
+      Write-Host 'To stop that: shutdown.exe /a'
+    }
+  } elseif ($later.Count) {
+    Write-Host "Sign in as $($later -join ', ') to continue."
+  }
+  if (Get-FailedCount) {
+    Write-Host 'Some steps failed. Fix them and run the script again.' `
+      -ForegroundColor Red
+  }
+}
+
+# Dot-sourcing the script only defines the functions, for the tests
+if ($MyInvocation.InvocationName -ne '.') {
+  $code = 0
+  try {
+    Invoke-Main
+    if (Get-FailedCount) { $code = 1 }
+  } catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    $code = 1
+  }
+  if ($Resume) { [void](Read-Host "`nPress Enter to close this window") }
+  exit $code
+}

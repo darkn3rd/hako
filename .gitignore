@@ -30,3 +30,7 @@ build-*.out
 
 # Generated example Vagrantfiles (<distro>/scripts/fixtures)
 */fixtures/
+
+# Your own configuration for scripts/windows/windows-build-setup.ps1
+scripts/windows/windows-build-setup.yaml
+scripts/windows/authorized_keys.txt

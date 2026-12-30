@@ -1,0 +1,192 @@
+# Tests windows-build-setup.ps1 without changing the machine: everything it
+# writes goes to a temporary directory. Needs neither elevation nor a network.
+#
+#   powershell -ExecutionPolicy Bypass -File test-windows-build-setup.ps1
+#
+# With MSYS2 or Cygwin installed, it also checks the PATH script in them.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-build-setup.ps1')
+
+$script:Failures = 0
+function Assert-Equal($Actual, $Expected, [string]$What) {
+  if ("$Actual" -ceq "$Expected") { Write-Host "ok    $What"; return }
+  $script:Failures++
+  Write-Host "FAIL  $What`n  expected: $Expected`n  actual:   $Actual" `
+    -ForegroundColor Red
+}
+function Assert-Throws([scriptblock]$Code, [string]$Like, [string]$What) {
+  try { [void](& $Code); $message = 'no error' }
+  catch { $message = $_.Exception.Message }
+  Assert-Equal ($message -like $Like) $true "$What ($message)"
+}
+function Get-LastStatus { $script:Results[-1].Status }
+function Read-Yaml([string]$Text) {
+  ConvertFrom-SimpleYaml ($Text -split "`r?`n")
+}
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "hako test $PID"
+[void](New-Item -ItemType Directory $tmp)
+$realProfile = $env:USERPROFILE
+try {
+  Write-Host '== YAML'
+  $y = Read-Yaml @'
+# comment
+a:
+  b: yes      # comment
+  c: 'it''s # not a comment'
+  d: "x \"y\" \\z"
+  e: C:\dir\file
+  f: git@github.com:a/b.git
+  on: true
+list:
+- one
+- two words
+inline: [a, b]
+none: []
+empty:
+last: don't
+'@
+  Assert-Equal $y.a.b 'yes' 'yes stays text'
+  Assert-Equal $y.a.c "it's # not a comment" 'single quotes'
+  Assert-Equal $y.a.d 'x "y" \z' 'double quotes'
+  Assert-Equal $y.a.e 'C:\dir\file' 'backslashes and a colon'
+  Assert-Equal $y.a.f 'git@github.com:a/b.git' 'colon inside a value'
+  Assert-Equal ($y.a.on -is [bool]) $true 'true is a boolean'
+  Assert-Equal ($y.list -join '|') 'one|two words' 'list at the key''s indent'
+  Assert-Equal ($y.inline -join '|') 'a|b' 'inline list'
+  Assert-Equal ($y.none -is [array] -and -not $y.none.Count) $true 'empty list'
+  Assert-Equal ($null -eq $y.empty) $true 'empty value'
+  Assert-Equal $y.last "don't" 'apostrophe'
+  Assert-Throws { Read-Yaml 'a: {{ home }}\x' } '*needs quotes*' 'template'
+  Assert-Throws { Read-Yaml "a: 1`na: 2" } '*twice*' 'duplicate key'
+  Assert-Throws { Read-Yaml "a:`n  b: 1`n c: 2" } '*indentation*' 'bad indent'
+  Assert-Throws { Read-Yaml "a:`n`tb: 1" } '*tabs*' 'tab'
+  Assert-Throws { Read-Yaml "a:`n  - b: 1" } '*plain values*' 'map in a list'
+  Assert-Throws { Read-Yaml 'a: |' } "*isn't supported*" 'block text'
+
+  Write-Host '== Configuration'
+  $keys = "$tmp\authorized_keys.txt"
+  [IO.File]::WriteAllText($keys, "# c`nssh-ed25519 AAAA one`n`nssh-rsa BBBB`n")
+  Copy-Item "$PSScriptRoot\windows-build-setup.example.yaml" "$tmp\c.yaml"
+  $c = Read-Config "$tmp\c.yaml"
+  Assert-Equal ($c.accounts -join ',') 'builder' 'example: accounts'
+  Assert-Equal $c.posix_env.cygwin.root 'C:\tools\cygwin' 'default is kept'
+  Assert-Equal ($c.sshd.authorized_keys -join '|') `
+    'ssh-ed25519 AAAA one|ssh-rsa BBBB' 'keys from a file'
+  Assert-Equal ((Get-FlatSettings $c.git.config '').Name -join ',') `
+    'user.name,user.email' 'git settings'
+  [IO.File]::WriteAllText("$tmp\c.json", (Get-ConfigJson $c))
+  Assert-Equal (Get-ConfigHash (Read-Config "$tmp\c.json")) `
+    (Get-ConfigHash $c) 'the saved copy is the same'
+  $bad = [ordered]@{
+    "packages:`n  winget: [a]" = "*unknown setting 'packages.winget'*"
+    "sshd: yes" = '*needs settings below it*'
+    "virtualization:`n  hyperv: maybe" = '*true or false*'
+    "accounts: ['a b']" = '*one ''- value'' per line*'
+    "accounts:`n  - a/b" = '*bad account name*'
+    "posix_env:`n  msys2:`n    share:`n      paths: [..\x]" = '*below home*'
+    "sshd:`n  authorized_keys: nope.txt" = '*no such file*'
+  }
+  foreach ($text in $bad.Keys) {
+    [IO.File]::WriteAllText("$tmp\bad.yaml", $text)
+    Assert-Throws { Read-Config "$tmp\bad.yaml" } $bad[$text] 'rejected'
+  }
+
+  Write-Host '== sshd_config'
+  $in = '#PasswordAuthentication yes', 'PubkeyAuthentication no',
+    'Match Group administrators', '  PasswordAuthentication yes'
+  $want = [ordered]@{
+    PasswordAuthentication = $false; PubkeyAuthentication = 'yes'
+    MaxAuthTries = '3'
+  }
+  $out = Set-SshdOptions $in $want
+  Assert-Equal ($out -join '|') ('PasswordAuthentication no|' +
+    'PubkeyAuthentication yes|MaxAuthTries 3|Match Group administrators|' +
+    '  PasswordAuthentication yes') 'settings go above Match'
+  Assert-Equal ((Set-SshdOptions $out $want) -join '|') ($out -join '|') `
+    'a second time changes nothing'
+
+  Write-Host '== Sharing directories'
+  $env:USERPROFILE = "$tmp\profile"
+  [void](New-Item -ItemType Directory "$tmp\profile\.ssh")
+  [IO.File]::WriteAllText("$tmp\profile\.ssh\key", 'secret')
+  foreach ($method in 'junction', 'fstab') {
+    $root = "$tmp\$method"
+    $h = "$root\home\$env:USERNAME"
+    [void](New-Item -ItemType Directory $h)
+    $e = [ordered]@{
+      root = $root
+      share = [ordered]@{ method = $method; paths = @('.ssh', 'repos') }
+    }
+    $script:Results = @()
+    Set-Share 'test' $e
+    Assert-Equal (@($script:Results.Status) -contains 'failed') $false `
+      "${method}: works"
+    $script:Results = @()
+    Set-Share 'test' $e
+    Assert-Equal (@($script:Results.Status | Select-Object -Unique) -join ',') `
+      'ok' "${method}: a second time changes nothing"
+  }
+  Assert-Equal ([IO.File]::ReadAllText(
+      "$tmp\junction\home\$env:USERNAME\.ssh\key")) 'secret' 'junction leads there'
+
+  # Change the junctions to fstab and back
+  $e.root = "$tmp\junction"
+  Set-Share 'test' $e
+  Assert-Equal (Get-LastStatus) 'changed' 'junction to fstab'
+  $e.share.method = 'junction'
+  Set-Share 'test' $e
+  Assert-Equal ([IO.File]::ReadAllText(
+      "$tmp\junction\etc\fstab.d\$env:USERNAME")) '' 'fstab to junction'
+  Assert-Equal ([IO.File]::ReadAllText("$tmp\profile\.ssh\key")) 'secret' `
+    'the real files are still there'
+
+  $h = "$tmp\full\home\$env:USERNAME"
+  [void](New-Item -ItemType Directory "$h\.ssh")
+  [IO.File]::WriteAllText("$h\.ssh\mine", 'mine')
+  $e.root = "$tmp\full"
+  $e.share.paths = @('.ssh')
+  Set-Share 'test' $e
+  Assert-Equal (Get-LastStatus) 'failed' 'stops at a directory with files'
+  Assert-Equal (Test-Path "$h\.ssh\mine") $true 'and leaves them alone'
+  Assert-Equal (Set-FstabBlock "mine`n" @('x')).StartsWith("mine`n#") $true `
+    'other fstab lines are kept'
+  $env:USERPROFILE = $realProfile
+
+  Write-Host '== PATH in a login shell'
+  $defaults = (Get-DefaultConfig).posix_env
+  foreach ($name in 'msys2', 'cygwin') {
+    $e = $defaults[$name]
+    $bash = Get-Bash $e.root
+    if (-not $bash) { Write-Host "skip  $name isn't installed"; continue }
+    $e.extra_path = @("$tmp")
+    $e.unset_env = @('HAKO_TEST_VAR')
+    Write-UnixFile "$tmp\profile.sh" (Get-ProfileText $e)
+    Write-UnixFile "$tmp\test.sh" @'
+PATH=/usr/local/bin:/usr/bin
+PATH=$PATH:$(cygpath -u 'C:\ProgramData\chocolatey\bin'):$(cygpath -u 'C:\Program Files\x y')
+. "$(cygpath -u "$1")/profile.sh"
+echo "$PATH" | grep -ci chocolatey
+echo "$PATH" | grep -c 'x y'
+echo "${PATH%%:/[!u]*}"
+command -v powershell.exe >/dev/null && echo powershell
+echo "$PATH" | grep -c 'hako test'
+echo "[$HAKO_TEST_VAR]"
+'@
+    $env:HAKO_TEST_VAR = 'set'
+    $out = Get-NativeOutput {
+      & $bash "$tmp\test.sh".Replace('\', '/') $tmp.Replace('\', '/')
+    }
+    Assert-Equal ($out -join '|') `
+      '0|0|/usr/local/bin:/usr/bin|powershell|1|[]' "${name}: PATH and variables"
+  }
+} finally {
+  $env:USERPROFILE = $realProfile
+  # Junctions first, so that nothing is deleted through them
+  Get-ChildItem $tmp -Recurse -Force -Directory |
+    Where-Object { $_.LinkType } |
+    ForEach-Object { [IO.Directory]::Delete($_.FullName, $false) }
+  Remove-Item $tmp -Recurse -Force
+}
+if ($script:Failures) { Write-Host "$script:Failures failed"; exit 1 }
+Write-Host 'All passed.'
