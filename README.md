@@ -194,7 +194,8 @@ box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 
 Two boxes can be built on Windows itself: the [WSL2 one](#wsl2), which is the
 default there for `gentoo/`, and Gentoo's [Hyper-V one](#building-it-on-windows)
-(`PROVIDERS=hyperv`, which needs a few more tools). In an MSYS2 or Cygwin shell, `mise run deps`
+(`PROVIDERS=hyperv`, which needs Hyper-V, so not Windows Home, and a few more
+tools). In an MSYS2 or Cygwin shell, `mise run deps`
 installs what is missing and `mise run doctor` checks the machine, including the
 Windows features that WSL2 needs (see [below](#setting-up-with-mise)). `make`
 needs a Unix shell, with the tools on its `PATH`:
@@ -322,7 +323,8 @@ for Gentoo also what building it needs: the tools, that Hyper-V and its
 PowerShell module are on, that you may manage it, and which switch and address
 the build would use. Windows Home doesn't have Hyper-V, so there it says so and
 stops: the box can't be tested there, but it can be built in WSL2. So can the
-other boxes: WSL2 with nested virtualization counts as a Linux host.
+other boxes: WSL2 with nested virtualization counts as a Linux host. (Not
+Ubuntu's, which are built on macOS only so far.)
 
 Both scripts work without mise too (`scripts/doctor`,
 `scripts/install-deps`). What a distro needs is in its

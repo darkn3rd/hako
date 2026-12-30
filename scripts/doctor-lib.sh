@@ -191,6 +191,17 @@ windows_state() {
   ' </dev/null 2>/dev/null | tr -d '\r'
 }
 
+# Does the distro build on Linux on amd64, and so in WSL2?
+builds_in_wsl2() { case " $SUPPORTED " in *" linux/amd64 "*) ;; *) return 1 ;; esac; }
+
+# Does this edition of Windows have Hyper-V, on or off? Yes if Windows won't say.
+windows_has_hyperv() {
+  local state
+  state=$(windows_state)
+  case $state in *hypervisor=*) ;; *) return 0 ;; esac
+  printf '%s\n' "$state" | grep '^Microsoft-Hyper-V=' >/dev/null
+}
+
 # check_windows_features wsl2|hyperv: is what that box needs turned on? For
 # hyperv it sets HYPERV_STATE: none (this edition of Windows doesn't have it),
 # off, denied (on, but not usable from this shell), on or unknown.
@@ -233,7 +244,8 @@ check_windows_features() {
   else
     HYPERV_STATE=none
     fail "this edition of Windows doesn't have Hyper-V (Home doesn't; Pro, Enterprise, Education and Server do)"
-    fix "to build the Hyper-V box here: make build PROVIDERS=hyperv in WSL2 on Windows 11, with nested virtualization (/dev/kvm); scripts/doctor there says what it needs"
+    if builds_in_wsl2; then fix "to build the Hyper-V box here: make build PROVIDERS=hyperv in WSL2 on Windows 11, with nested virtualization (/dev/kvm); scripts/doctor there says what it needs"
+    else fix "to build the Hyper-V box: on macOS on amd64 (an Intel Mac)"; fi
     fix "to test it: Windows Pro or Server, on this machine or another"
     return
   fi
@@ -360,18 +372,25 @@ install_hint() {
 }
 
 check_platform() {
+  local hyperv_builds=no
   section "Platform"
   ok "$PLATFORM"
   case $HOST_OS in
     windows)
+      if [ "${HYPERV:-none}" = none ]; then :
+      elif ! windows_has_hyperv; then hyperv_builds=never
+      else hyperv_builds=${HYPERV_ON_WINDOWS:-no}; fi
       if [ "${WSL2:-none}" != none ]; then
-        fail "on Windows, only the WSL2 box of $BOX (PROVIDERS=wsl2, the default here)$( [ "${HYPERV_ON_WINDOWS:-no}" = yes ] && echo " and the Hyper-V box (PROVIDERS=hyperv)" ) can be built"
+        fail "on Windows, only the WSL2 box of $BOX (PROVIDERS=wsl2, the default here)$( [ $hyperv_builds = yes ] && echo " and the Hyper-V box (PROVIDERS=hyperv)" ) can be built"
       else
         fail "$BOX can't be built on Windows: its builds use HVF on macOS or KVM on Linux"
       fi
-      fix "for the other boxes: build on macOS or Linux, or in WSL2 on Windows 11 with nested virtualization (/dev/kvm)"
-      if [ "${HYPERV:-none}" != none ]; then
-        note "the Hyper-V box can be $( [ "${HYPERV_ON_WINDOWS:-no}" = yes ] && echo "built and " )tested here: PROVIDERS=hyperv mise run doctor"
+      if builds_in_wsl2; then fix "for the other boxes: build on macOS or Linux, or in WSL2 on Windows 11 with nested virtualization (/dev/kvm)"
+      else fix "build it on a supported host: $SUPPORTED"; fi
+      if [ $hyperv_builds = never ]; then
+        note "this edition of Windows doesn't have Hyper-V, so the Hyper-V box can't be tested here$(builds_in_wsl2 && echo ", only built in WSL2")"
+      elif [ "${HYPERV:-none}" != none ]; then
+        note "the Hyper-V box can be $( [ $hyperv_builds = yes ] && echo "built and " )tested here if Hyper-V is on: PROVIDERS=hyperv mise run doctor"
       fi
       return 1 ;;
     other)

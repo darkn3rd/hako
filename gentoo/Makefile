@@ -156,7 +156,7 @@ endif
 ifneq ($(WINDOWS_VM),)
 preflight:
 	@case " $(VM_PROVIDERS) " in *" libvirt "*|*" virtualbox "*) \
-	  echo "on Windows, only the hyperv and wsl2 boxes can be built" >&2; exit 1;; esac
+	  echo "on Windows, only the wsl2 box can be built, and the hyperv box where Windows has Hyper-V (Home doesn't)" >&2; exit 1;; esac
 	@missing=; \
 	for c in packer qemu-img cygpath shasum jq curl; do \
 	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
