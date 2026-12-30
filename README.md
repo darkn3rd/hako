@@ -747,7 +747,8 @@ it, and leaves other distros alone.
 The Hyper-V box can only be tested on Windows. If it was built elsewhere, copy
 it into the distro's `boxes/` there, and run `make test` from an elevated MSYS2 or Cygwin shell
 with `make`, `jq`, `shasum` and Vagrant on its `PATH`. `HYPERV_SWITCH` names
-the virtual switch when there is more than one; it needs DHCP:
+the virtual switch, which needs DHCP. Without it the test takes the only switch
+there is, or "Default Switch", as the build on Windows does:
 
 ```bash
 make test PROVIDERS=hyperv VERSION=2026.12.26 HYPERV_SWITCH="Default Switch"

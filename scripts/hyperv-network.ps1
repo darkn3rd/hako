@@ -2,6 +2,7 @@
 # Hyper-V box on Windows, and print them as JSON variables for Packer.
 #
 #   powershell -File hyperv-network.ps1
+#   powershell -File hyperv-network.ps1 -SwitchOnly   # just the switch's name
 #
 # Settings, from the environment:
 #   HYPERV_SWITCH   the switch. By default the only one there is, or else
@@ -13,6 +14,7 @@
 #
 # On an internal switch, Default Switch included, Windows is the gateway. Its
 # network is read on every build, because Default Switch's can change.
+param([switch]$SwitchOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -48,6 +50,7 @@ if ($env:HYPERV_SWITCH) {
   if (-not $switch) { Stop-WithMessage 'there is no virtual switch; create one (see "Hyper-V" in README.md)' }
 }
 $switch = $switch[0]
+if ($SwitchOnly) { $switch.Name; exit 0 }
 
 # The host's own adapter on that switch gives the network.
 $port = Get-VMNetworkAdapter -ManagementOS -SwitchName $switch.Name -ErrorAction SilentlyContinue | Select-Object -First 1

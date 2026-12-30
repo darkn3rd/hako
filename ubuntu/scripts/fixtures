@@ -324,6 +324,8 @@ cmd_test() {
   done
   [[ -n $runnable ]] || { echo "fixtures: nothing here can run (see: make fixtures-list)" >&2; exit 1; }
 
+  if [[ " $box_providers " == *" hyperv "* ]]; then hyperv_pick_switch || exit 1; fi
+
   # A rebuilt box keeps its version: drop the cached copy of each box used.
   for p in $box_providers; do drop_cached_box "$box" "$VERSION" "$p"; done
   [[ -z $need_libvirt ]] || drop_stale_libvirt_volumes "$box" "$VERSION"

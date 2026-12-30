@@ -34,9 +34,19 @@ hyperv_allow() {
   icacls.exe "$(cygpath -w "$1")" /grant '*S-1-5-18:(OI)(CI)F' >/dev/null
 }
 
-# hyperv_vagrant_config: provider settings for a test Vagrantfile. With
-# several virtual switches Vagrant stops and asks which one to use, so name
-# one in HYPERV_SWITCH ("Default Switch" on Windows 10 and 11).
+# hyperv_pick_switch: set HYPERV_SWITCH to the switch that the build on Windows
+# would use, or fail and say why. With several virtual switches Vagrant stops
+# and asks which one to use, which a test can't answer.
+hyperv_lib_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+hyperv_pick_switch() {
+  local name
+  name=$(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+    -File "$(host_path "$hyperv_lib_dir/hyperv-network.ps1")" -SwitchOnly </dev/null) || return 1
+  export HYPERV_SWITCH=${name%$'\r'}
+}
+
+# hyperv_vagrant_config: provider settings for a test Vagrantfile, with the
+# switch in HYPERV_SWITCH if it is set.
 hyperv_vagrant_config() {
   cat <<'EOF'
   config.vm.provider "hyperv" do |hv|

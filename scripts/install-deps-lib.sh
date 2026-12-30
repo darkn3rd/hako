@@ -288,7 +288,7 @@ deps_windows_hyperv() {
   fi
   section "Packer and Vagrant"
   for c in packer vagrant; do
-    if have "$c" || where.exe "$c" >/dev/null 2>&1; then ok "$c already installed"
+    if have "$c" || in_windows_path "$c"; then ok "$c already installed"
     else warn "$c not installed"; later "$(install_hint "$c")"; fi
   done
   check_windows_features hyperv

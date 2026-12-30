@@ -44,7 +44,7 @@ trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$work
 # Vagrantfile it finds walking up from the current directory, so running from
 # the repo can pick up an unrelated one in a parent directory.
 cd "$workdir"
-if [[ $provider == hyperv ]]; then hyperv_allow "$workdir"; fi
+if [[ $provider == hyperv ]]; then hyperv_allow "$workdir"; hyperv_pick_switch; fi
 
 drop_cached_box "$box" "$version" "$provider"
 if [[ $vagrant_provider == libvirt ]]; then

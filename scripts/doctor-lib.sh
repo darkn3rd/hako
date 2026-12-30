@@ -233,6 +233,15 @@ check_windows_features() {
   fi
 }
 
+# Is a program installed in Windows, also when this shell leaves out the Windows
+# PATH (as MSYS2 does)? where.exe would search only the PATH it gets from here.
+in_windows_path() {
+  powershell.exe -NoProfile -NonInteractive -Command "
+    \$env:Path = ('Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', \$_) }) -join ';'
+    exit [int](-not (Get-Command '$1' -CommandType Application -ErrorAction SilentlyContinue))
+  " </dev/null >/dev/null 2>&1
+}
+
 # The package that has a command, in MSYS2 and Cygwin.
 windows_package() {
   case $PKG:$1 in
@@ -696,7 +705,7 @@ check_hyperv_windows() {
       fail "$c not found"
       if [ "$c" = qemu-img ] && [ -x /ucrt64/bin/qemu-img ]; then
         fix "use MSYS2's UCRT64 shell, or add /ucrt64/bin to the PATH: qemu-img is there"
-      elif [ "$PKG" = msys2 ] && [ "$c" = packer -o "$c" = vagrant ] && where.exe "$c" >/dev/null 2>&1; then
+      elif [ "$PKG" = msys2 ] && [ "$c" = packer -o "$c" = vagrant ] && in_windows_path "$c"; then
         fix "set MSYS2_PATH_TYPE=inherit in Windows and open a new shell: $c is installed, but MSYS2 leaves out the Windows PATH"
       else
         fix "$(install_hint "$c")"
