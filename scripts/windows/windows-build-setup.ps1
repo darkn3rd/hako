@@ -281,7 +281,29 @@ function Merge-Config($Default, $User, [string]$Path) {
   $merged
 }
 
+# The settings that can use {{ variables }}; below git.config, all of them can
+$Templated = 'ssh_key.path', 'ssh_key.comment', 'github.title', 'repo.url',
+  'repo.path', 'sshd.authorized_keys'
+
+function Assert-Templates($Value, [string]$Path) {
+  if ($Value -is [Collections.IDictionary]) {
+    foreach ($key in $Value.Keys) {
+      $name = if ($Path) { "$Path.$key" } else { $key }
+      Assert-Templates $Value[$key] $name
+    }
+  } elseif ($Value -is [array]) {
+    foreach ($item in $Value) { Assert-Templates $item $Path }
+  } elseif ("$Value".Contains('{{')) {
+    if ($Path -notin $Templated -and $Path -notlike 'git.config.*') {
+      throw "'$Path' can't use {{ variables }}"
+    }
+    try { [void](Expand-Template "$Value") }
+    catch { throw "'$Path': $($_.Exception.Message)" }
+  }
+}
+
 function Assert-Config($C) {
+  Assert-Templates $C ''
   foreach ($section in 'virtualization', 'ssh_key', 'github', 'sshd') {
     foreach ($key in 'hyperv', 'wsl2', 'virtualbox', 'enabled', 'add_ssh_key') {
       if ($C[$section].Contains($key)) { [void](Test-On $C[$section][$key]) }
@@ -376,9 +398,12 @@ function Expand-Template([string]$Text) {
   }
   foreach ($m in [regex]::Matches($Text, '\{\{\s*(\w+)\s*\}\}')) {
     $name = $m.Groups[1].Value
-    if (-not $values.ContainsKey($name)) { throw "unknown template '$name'" }
+    if (-not $values.ContainsKey($name)) {
+      throw "unknown variable '$name': use home, user_name or computer_name"
+    }
     $Text = $Text.Replace($m.Value, $values[$name])
   }
+  if ($Text.Contains('{{')) { throw "can't read the variable in '$Text'" }
   $Text
 }
 
@@ -989,7 +1014,7 @@ function Get-KeyPath($C) {
 function New-SshKey($C) {
   $path = Get-KeyPath $C
   Invoke-Step "ssh key: $path" { Test-Path -LiteralPath $path } {
-    $comment = $C.ssh_key.comment
+    $comment = Expand-Template $C.ssh_key.comment
     if (-not $comment) { $comment = "$env:USERNAME@$env:COMPUTERNAME" }
     [void](New-Item -ItemType Directory -Force (Split-Path $path))
     # Asks for a passphrase. The one of Windows sets permissions that all
@@ -1012,6 +1037,7 @@ function Find-Git($C) {
 
 function Set-GitConfig($C) {
   $settings = @(Get-FlatSettings $C.git.config '')
+  foreach ($s in $settings) { $s.Value = Expand-Template $s.Value }
   if (-not $settings.Count) {
     Write-Result skipped 'git config' 'No git.config in the configuration.'
     return
@@ -1075,6 +1101,7 @@ function Add-GitHubKey($C) {
 
 function Copy-Repo($C) {
   if (-not $C.repo.url) { return }
+  $url = Expand-Template $C.repo.url
   $path = Expand-Template $C.repo.path
   Invoke-Step "repo: $path" { Test-Path "$path\.git" } {
     if ((Test-Path $path) -and @(Get-ChildItem $path -Force).Count) {
@@ -1090,7 +1117,7 @@ function Copy-Repo($C) {
         (Test-Path "$try\bin\git.exe")) { $root = $try; break }
     }
     if ($root) {
-      $env:HAKO_REPO_URL = $C.repo.url
+      $env:HAKO_REPO_URL = $url
       $env:HAKO_REPO_PATH = $path
       Invoke-Posix $root @'
 set -e
@@ -1100,7 +1127,7 @@ git clone -c core.fileMode=false "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH
       $git = Find-Git $C
       if (-not $git) { throw 'no git found' }
       Invoke-Interactive $git ('clone -c core.fileMode=false "{0}" "{1}"' -f
-        $C.repo.url, $path)
+        $url, $path)
     }
   }
 }

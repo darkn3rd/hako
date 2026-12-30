@@ -87,8 +87,23 @@ Unknown settings are errors, so a typo doesn't go unnoticed.
 
 The file is YAML, but only the part of it that this needs: nested settings,
 lists of plain values, quotes and comments. Windows has no YAML parser, and
-this way nothing has to be downloaded to read the file. A value that starts
-with `{{` needs quotes, as in any YAML file.
+this way nothing has to be downloaded to read the file.
+
+### Variables
+
+| Variable | Filled in with |
+|---|---|
+| `{{ home }}` | the Windows profile of the account being set up |
+| `{{ user_name }}` | its name |
+| `{{ computer_name }}` | the name of the machine |
+
+They work in `ssh_key.path`, `ssh_key.comment`, `git.config`, `github.title`,
+`repo.url` and `repo.path`. In `sshd.authorized_keys` they stand for the
+account that runs the script, because the keys are read at the start. Anywhere
+else they are an error, and so is an unknown name.
+
+A value that starts with `{{` needs quotes, as in any YAML file. Use single
+quotes, so that backslashes stay as they are: `'{{ home }}\repos\hako'`.
 
 ### The Windows PATH in MSYS2 and Cygwin
 

@@ -6,8 +6,10 @@
 # README.md. Lists replace the default list, they don't add to it.
 #
 # {{ home }}, {{ user_name }} and {{ computer_name }} are filled in for the
-# account being set up. YAML needs quotes around values that use them; use
-# single quotes, so that backslashes stay as they are.
+# account being set up, in ssh_key (path, comment), git.config, github.title
+# and repo. In sshd.authorized_keys they stand for the account that runs the
+# script. Anywhere else they are an error. YAML needs quotes around a value
+# that starts with {{; use single quotes, so that backslashes stay as they are.
 
 # One list per package manager. Only Chocolatey is supported so far.
 packages:
@@ -81,7 +83,7 @@ sshd:
 ssh_key:
   enabled: true
   type: ed25519
-  comment: user@example.com
+  comment: '{{ user_name }}@{{ computer_name }}'
   path: '{{ home }}\.ssh\id_ed25519'
 
 git:

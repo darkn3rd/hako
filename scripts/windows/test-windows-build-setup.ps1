@@ -78,7 +78,37 @@ last: don't
   [IO.File]::WriteAllText("$tmp\c.json", (Get-ConfigJson $c))
   Assert-Equal (Get-ConfigHash (Read-Config "$tmp\c.json")) `
     (Get-ConfigHash $c) 'the saved copy is the same'
+  [IO.File]::WriteAllLines("$tmp\vars.yaml", [string[]]@(
+      'ssh_key:'
+      "  comment: '{{ user_name }}@{{computer_name}}'"
+      'git:'
+      '  config:'
+      '    user:'
+      "      name: '{{ user_name }}'"
+      'repo:'
+      '  url: https://example.com/{{ user_name }}/hako.git'))
+  $v = Read-Config "$tmp\vars.yaml"
+  Assert-Equal (Expand-Template $v.ssh_key.comment) `
+    "$env:USERNAME@$env:COMPUTERNAME" 'variables are filled in'
+  $git = Find-Git $v
+  if ($git) {
+    # Only the .gitconfig of a temporary profile, not those of MSYS2 and Cygwin
+    function Find-Git { $git }
+    $v.posix_env.msys2.enabled = $false
+    $v.posix_env.cygwin.enabled = $false
+    $env:USERPROFILE = "$tmp\vars"
+    [void](New-Item -ItemType Directory "$tmp\vars")
+    Set-GitConfig $v
+    $env:USERPROFILE = $realProfile
+    Assert-Equal ([IO.File]::ReadAllText("$tmp\vars\.gitconfig").Contains(
+        "name = $env:USERNAME")) $true 'variables in git.config'
+  } else { Write-Host 'skip  variables in git.config: no git' }
   $bad = [ordered]@{
+    "accounts:`n  - '{{ user_name }}'" = "*'accounts' can't use*"
+    "sshd:`n  config:`n    Banner: x{{ home }}" = "*'sshd.config.Banner' can't*"
+    "posix_env:`n  msys2:`n    root: '{{ home }}\m'" = "*msys2.root' can't use*"
+    "repo:`n  path: '{{ hom }}\x'" = "*unknown variable 'hom'*"
+    "github:`n  title: x-{{ user-name }}" = "*can't read the variable*"
     "packages:`n  winget: [a]" = "*unknown setting 'packages.winget'*"
     "sshd: yes" = '*needs settings below it*'
     "virtualization:`n  hyperv: maybe" = '*true or false*'
