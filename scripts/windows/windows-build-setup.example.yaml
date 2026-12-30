@@ -42,14 +42,23 @@ accounts:
 posix_env:
   msys2:
     enabled: true
-    packages: [make, openssh, perl, jq, git]
+    # The last two are for building boxes: xorriso and qemu-img
+    packages:
+      - make
+      - openssh
+      - perl
+      - jq
+      - git
+      - xorriso
+      - mingw-w64-ucrt-x86_64-qemu-image-util
     # minimal: only the Windows system directories on PATH
     # inherit: all of the Windows PATH
     windows_path: minimal
     # Windows programs to make available anyway, one by one
     windows_commands: [vagrant, packer, gh, op, VBoxManage]
     # Windows directories to add to the end of PATH, if you need a whole one
-    extra_path: []
+    extra_path:
+      - C:\tools\msys64\ucrt64\bin   # qemu-img
     # Windows environment variables to drop in login shells
     unset_env: []
     share:
@@ -63,7 +72,10 @@ posix_env:
     packages: [make, openssh, perl, jq, git]
     windows_path: minimal
     windows_commands: [vagrant, packer, gh, op, VBoxManage]
-    extra_path: []
+    # Cygwin has no xorriso or qemu-img, so it uses those of MSYS2
+    extra_path:
+      - C:\tools\msys64\ucrt64\bin   # qemu-img
+      - C:\tools\msys64\usr\bin      # xorriso
     unset_env: []
     share:
       method: fstab

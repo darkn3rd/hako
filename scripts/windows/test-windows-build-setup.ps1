@@ -154,6 +154,30 @@ last: don't
     'an account that starts the setup itself gets its own'
   Assert-Equal ($hand.accounts -join ',') $realUser 'but the same accounts'
 
+  Write-Host '== Cygwin with programs of MSYS2'
+  $m = Get-DefaultConfig
+  $m.posix_env.msys2.enabled = $false
+  $m.posix_env.cygwin.extra_path = @('C:\tools\msys64\ucrt64\bin',
+    'c:/Tools/msys64/usr/bin', '/cygdrive/c/tools/msys64/usr/bin',
+    'C:\tools\msys64-old\bin', 'D:\other')
+  Assert-Equal (@(Get-Msys2Dirs $m) -join ',') (
+    'C:\tools\msys64\ucrt64\bin,c:/Tools/msys64/usr/bin,' +
+    '/cygdrive/c/tools/msys64/usr/bin') 'finds them however written'
+  $script:Results = @()
+  Test-Msys2Needed $m
+  Assert-Equal (Get-LastStatus) 'warning' 'warns when MSYS2 is off'
+  Assert-Equal (Get-FailedCount) 0 'which is not a failure'
+  $script:Results = @()
+  $m.posix_env.msys2.enabled = $true
+  Test-Msys2Needed $m
+  $m.posix_env.msys2.enabled = $false
+  $m.posix_env.cygwin.extra_path = @('D:\other')
+  Test-Msys2Needed $m
+  $m.posix_env.cygwin.extra_path = @('C:\tools\msys64\usr\bin')
+  $m.posix_env.cygwin.enabled = $false
+  Test-Msys2Needed $m
+  Assert-Equal $script:Results.Count 0 'and not otherwise'
+
   Write-Host '== Commands'
   Assert-Command 'all' 'setup' ''
   Assert-Command 'virtualization' 'enable' 'wsl2'

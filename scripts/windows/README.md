@@ -147,10 +147,11 @@ windows-build-setup.ps1 [section] [action] [-Config file] [-DryRun]
 - `git` and `repo` don't need an elevated window.
 
 The marks are those of `scripts/doctor`: a check mark for done, `x` for
-failed, `!` for skipped or missing, and `+` for what a dry run would change.
-`NO_COLOR` turns off the colours.
+failed, `!` for skipped, missing or a warning, and `+` for what a dry run would
+change. `NO_COLOR` turns off the colours.
 
 ## Running it again
+
 **Run it as often as you like.** Each step looks at the machine and only
 changes what is missing. If a step fails, the others still run: fix the cause
 and start it again. It never deletes your files, and it stops instead of
@@ -239,6 +240,36 @@ coming along.
 
 `PATH` and `unset_env` are set in `/etc/profile.d/zz-hako.sh`, so they apply
 to login shells, which is what the MSYS2 and Cygwin terminals open.
+
+### xorriso and qemu-img in Cygwin
+
+Building boxes needs both, and Cygwin has neither. MSYS2 has them as signed
+packages, so the example installs them there and adds MSYS2's directories to
+the **end** of Cygwin's `PATH`:
+
+```yaml
+posix_env:
+  cygwin:
+    extra_path:
+      - C:\tools\msys64\ucrt64\bin   # qemu-img
+      - C:\tools\msys64\usr\bin      # xorriso
+```
+
+Whole directories, because the other ways don't work:
+
+- **Copies** don't start without the DLLs beside the originals, and would miss
+  updates.
+- **`windows_commands`** makes shell scripts. Packer is a Windows program and
+  can't start those.
+
+Keep in mind:
+
+- Cygwin's own programs still come first, but what it doesn't have now comes
+  from MSYS2 without a message, `gcc` for example. If you need such a program,
+  install Cygwin's.
+- Give both tools relative paths. They don't know `/cygdrive/c/...`.
+- Cygwin then depends on MSYS2. The script warns if `posix_env.msys2` is
+  turned off while Cygwin uses its directories.
 
 ### Shared directories
 

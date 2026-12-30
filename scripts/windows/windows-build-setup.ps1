@@ -492,6 +492,7 @@ function Get-Marks {
     enabled = $yes, 'Green', ' (on)'
     failed = $no, 'Red', ' (failed)'
     skipped = '!', 'Yellow', ' (skipped)'
+    warning = '!', 'Yellow', ' (warning)'
     missing = '!', 'Yellow', ' (missing)'
     would = '+', 'Cyan', ' (would change)'
     disabled = '-', 'Gray', ' (off)'
@@ -1529,12 +1530,37 @@ function Install-Packages($C) {
   foreach ($name in $C.packages.choco) { Install-ChocoPackage $name }
 }
 
+# The directories of MSYS2 that Cygwin gets its programs from. They may be
+# written as C:\..., C:/... or /cygdrive/c/...
+function Get-Msys2Dirs($C) {
+  $root = $C.posix_env.msys2.root.Replace('/', '\').TrimEnd('\')
+  foreach ($dir in $C.posix_env.cygwin.extra_path) {
+    $path = ($dir -replace '^/cygdrive/([A-Za-z])(?=/|$)', '$1:').Replace(
+      '/', '\').TrimEnd('\')
+    if ("$path\".StartsWith("$root\", 'OrdinalIgnoreCase')) { $dir }
+  }
+}
+
+function Test-Msys2Needed($C) {
+  $e = $C.posix_env
+  if (-not (Test-On $e.cygwin.enabled) -or (Test-On $e.msys2.enabled)) {
+    return
+  }
+  $dirs = @(Get-Msys2Dirs $C)
+  if (-not $dirs.Count) { return }
+  Write-Result warning 'cygwin: uses programs of MSYS2, which is turned off' (
+    "In posix_env.cygwin.extra_path: $($dirs -join ', ')`n" +
+    '    This script then neither installs nor updates them. Turn on ' +
+    "posix_env.msys2,`n    or take out those directories.")
+}
+
 function Install-PosixEnvs($C) {
   Write-Section 'MSYS2 and Cygwin'
   $e = $C.posix_env
   if (Test-On $e.git_bash.enabled) { Install-ChocoPackage 'git' }
   if (Test-On $e.msys2.enabled) { Install-Msys2 $e.msys2 }
   if (Test-On $e.cygwin.enabled) { Install-Cygwin $e.cygwin }
+  Test-Msys2Needed $C
   foreach ($name in Get-EnabledEnvs $C) { Set-PosixPath $name $e[$name] }
 }
 
@@ -1641,7 +1667,7 @@ function Write-Summary {
   Write-Section 'Summary'
   # Each status once, in this order, leaving out those that didn't happen
   foreach ($status in 'ok', 'enabled', 'disabled', 'changed', 'would',
-    'missing', 'skipped', 'failed') {
+    'missing', 'skipped', 'warning', 'failed') {
     $count = @($script:Results | Where-Object { $_.Status -eq $status }).Count
     if ($count) {
       $mark, $color, $after = (Get-Marks)[$status]
@@ -1650,7 +1676,8 @@ function Write-Summary {
       Write-Host "$count $label"
     }
   }
-  $todo = @($script:Results | Where-Object { $_.Status -in 'skipped', 'failed' })
+  $todo = @($script:Results |
+      Where-Object { $_.Status -in 'skipped', 'warning', 'failed' })
   if ($todo.Count) {
     Write-Section 'To do'
     foreach ($r in $todo) { Write-Again $r }
