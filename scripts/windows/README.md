@@ -80,6 +80,24 @@ gh auth login --hostname github.com --git-protocol ssh `
   count. The scope lets `gh` add keys, and `--skip-ssh-key` keeps it from
   offering to make one of its own.
 
+**Signing in with a password manager:** do your own sign-ins between
+`packages setup` and `gh auth login`. A browser, `op` (the 1Password command
+line) and `1password` (its desktop app) are optional; list the ones you want
+under `packages.choco`. Then, as `builder`:
+
+1. Open the browser, and sign in to your password manager.
+2. Run `gh auth login`, and take the GitHub password from there.
+
+`gh` opens the default browser, which is Edge on a new machine. Change the
+default, or choose one for this window first:
+
+```powershell
+$env:GH_BROWSER = 'C:\Program Files\Mozilla Firefox\firefox.exe'
+```
+
+The script only installs these programs. It never asks for or stores the
+passwords.
+
 If you signed in to `gh` later, or the key was skipped for another reason:
 
 ```powershell

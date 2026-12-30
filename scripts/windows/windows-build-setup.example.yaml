@@ -22,6 +22,11 @@ packages:
     - packer
     - vagrant
     - gsudo
+    # Optional: a browser other than Edge, and the 1Password desktop app (op
+    # above is only its command line). They help with the sign-in to gh.
+    # - firefox
+    # - brave
+    # - 1password
 
 virtualization:
   hyperv: true
