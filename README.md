@@ -321,8 +321,8 @@ tools, the WSL distro to build in, and that Virtual Machine Platform is on.
 for Gentoo also what building it needs: the tools, that Hyper-V and its
 PowerShell module are on, that you may manage it, and which switch and address
 the build would use. Windows Home doesn't have Hyper-V, so there it says so and
-stops. The other boxes can be built in WSL2 with nested
-virtualization, which counts as a Linux host.
+stops: the box can't be tested there, but it can be built in WSL2. So can the
+other boxes: WSL2 with nested virtualization counts as a Linux host.
 
 Both scripts work without mise too (`scripts/doctor`,
 `scripts/install-deps`). What a distro needs is in its

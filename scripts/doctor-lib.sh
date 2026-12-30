@@ -233,7 +233,8 @@ check_windows_features() {
   else
     HYPERV_STATE=none
     fail "this edition of Windows doesn't have Hyper-V (Home doesn't; Pro, Enterprise, Education and Server do)"
-    fix "for the Hyper-V box, upgrade Windows to Pro or use another machine that has Hyper-V, such as a Windows Server"
+    fix "to build the Hyper-V box here: make build PROVIDERS=hyperv in WSL2 on Windows 11, with nested virtualization (/dev/kvm); scripts/doctor there says what it needs"
+    fix "to test it: Windows Pro or Server, on this machine or another"
     return
   fi
   if has hypervisor=True; then ok "the Windows hypervisor is running"
@@ -701,7 +702,8 @@ check_hyperv_windows() {
   ok "$PLATFORM"
   if [ "${HYPERV:-none}" = none ]; then fail "$BOX has no Hyper-V box"; return; fi
   if [ "$HOST_ARCH" != amd64 ]; then fail "the hyperv box is amd64 only, and boxes are never emulated"; return; fi
-  # First, because without Hyper-V nothing below is of use.
+  # First, because without Hyper-V nothing below is of use. (The build in WSL2
+  # is the Linux one, which doctor checks when it runs there.)
   check_windows_features hyperv
   [ "$HYPERV_STATE" != none ] || return
   section "Tools"
