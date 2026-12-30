@@ -165,6 +165,16 @@ last: don't
   Assert-Throws { Assert-Command 'virtualization' 'setup' 'wsl2' } `
     '*nothing after it*' 'too much'
 
+  $n = Get-DefaultConfig
+  Assert-Equal ((Get-NextCommands $n) -join '|') (
+    "cd $StateDir|Set-ExecutionPolicy Bypass -Scope Process|" +
+    '.\windows-build-setup.ps1') 'next commands without GitHub'
+  $n.github.add_ssh_key = $true
+  Assert-Equal (@(Get-NextCommands $n)[2, 3, 4] -join '|') (
+    '.\windows-build-setup.ps1 packages setup|gh auth login --hostname ' +
+    'github.com --git-protocol ssh --scopes admin:public_key ' +
+    '--skip-ssh-key|.\windows-build-setup.ps1') 'and with it, gh first'
+
   Write-Host '== GitHub, with a stand-in for gh'
   $fake = "$tmp\gh"
   [void](New-Item -ItemType Directory $fake)

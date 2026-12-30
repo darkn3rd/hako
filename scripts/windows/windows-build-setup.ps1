@@ -1395,6 +1395,19 @@ function Save-State($C) {
   Invoke-Checked { icacls.exe "$StateDir\*" /reset /T /Q }
 }
 
+# What to run as the new account. gh has to be there and signed in before the
+# script can add the key to GitHub, or it skips that.
+function Get-NextCommands($C) {
+  "cd $StateDir"
+  'Set-ExecutionPolicy Bypass -Scope Process'
+  if (Test-On $C.github.add_ssh_key) {
+    '.\windows-build-setup.ps1 packages setup'
+    'gh auth login --hostname github.com --git-protocol ssh ' +
+      '--scopes admin:public_key --skip-ssh-key'
+  }
+  '.\windows-build-setup.ps1'
+}
+
 # For "accounts setup": leaves the script where only administrators can change
 # it, for the new account to run
 function Save-HandOver($C) {
@@ -1414,9 +1427,7 @@ function Save-HandOver($C) {
   Write-Host "  Sign out, and sign in as $($others -join ', '). Then open"
   Write-Host '  PowerShell as Administrator and run:'
   Write-Host ''
-  Write-Color "    cd $StateDir" 'Cyan'
-  Write-Color '    Set-ExecutionPolicy Bypass -Scope Process' 'Cyan'
-  Write-Color '    .\windows-build-setup.ps1' 'Cyan'
+  foreach ($line in Get-NextCommands $C) { Write-Color "    $line" 'Cyan' }
   Write-Host ''
   Write-Host '  An account without a password can only sign in at the machine'
   Write-Host '  itself. For Remote Desktop, give it one before you sign out:'

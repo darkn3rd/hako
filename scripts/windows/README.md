@@ -51,22 +51,14 @@ Set-LocalUser builder -Password (Read-Host -AsSecureString)
 ```
 
 **2. Sign in as `builder`,** open PowerShell as Administrator, and run what
-the first step printed:
+the first step printed. The packages come first, because `gh` has to be signed
+in before the script can add the SSH key to GitHub:
 
 ```powershell
 cd C:\ProgramData\hako\windows-build-setup
 Set-ExecutionPolicy Bypass -Scope Process
-.\windows-build-setup.ps1
+.\windows-build-setup.ps1 packages setup
 ```
-
-This sets up the machine and then the account. If a Windows feature needs a
-restart, Windows restarts after a warning (`shutdown.exe /a` stops it,
-`-NoRestart` leaves it to you). Sign in as `builder` again, and a window opens
-and finishes the rest. It asks for a passphrase for the new SSH key.
-
-**3. Add the key to GitHub,** if the configuration asks for it. Each account
-has its own `gh` sign-in, so the administrator's doesn't count. Still as
-`builder`:
 
 ```powershell
 gh auth login --hostname github.com --git-protocol ssh `
@@ -74,10 +66,26 @@ gh auth login --hostname github.com --git-protocol ssh `
 ```
 
 ```powershell
+.\windows-build-setup.ps1
+```
+
+- **The last command sets up the machine and then the account.** It asks for a
+  passphrase for the new SSH key.
+- **If a Windows feature needs a restart,** Windows restarts after a warning
+  (`shutdown.exe /a` stops it, `-NoRestart` leaves it to you). Sign in as
+  `builder` again, and a window opens and finishes the rest.
+- **Without `github.add_ssh_key`,** the first step leaves out the packages and
+  `gh`: the last command installs the packages too.
+- **Each account has its own `gh` sign-in,** so the administrator's doesn't
+  count. The scope lets `gh` add keys, and `--skip-ssh-key` keeps it from
+  offering to make one of its own.
+
+If you signed in to `gh` later, or the key was skipped for another reason:
+
+```powershell
 .\windows-build-setup.ps1 git ssh_key add
 .\windows-build-setup.ps1 repo setup      # if the clone waited for the key
 ```
-
 | For the whole machine | For each account |
 |---|---|
 | Windows features, packages, the SSH server | SSH key, git settings, `gh` sign-in |
