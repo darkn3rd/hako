@@ -5,11 +5,11 @@
 # Everything is optional: what you leave out keeps the default shown in
 # README.md. Lists replace the default list, they don't add to it.
 #
-# {{ home }}, {{ user_name }} and {{ computer_name }} are filled in for the
-# account being set up, in ssh_key (path, comment), git.config, github.title
-# and repo. In sshd.authorized_keys they stand for the account that runs the
-# script. Anywhere else they are an error. YAML needs quotes around a value
-# that starts with {{; use single quotes, so that backslashes stay as they are.
+# {{ home }}, {{ user_name }} and {{ computer_name }} work in every value. In
+# ssh_key, git, github and repo they stand for the account being set up,
+# everywhere else for the account that starts the setup. YAML needs quotes
+# around a value that starts with {{; use single quotes, so that backslashes
+# stay as they are.
 
 # One list per package manager. Only Chocolatey is supported so far.
 packages:

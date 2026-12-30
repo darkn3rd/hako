@@ -10,6 +10,18 @@
 
   See README.md in this directory for the configuration file.
 
+.PARAMETER Section
+  What to work on: all (the default), virtualization, accounts, packages,
+  posix_env, sshd, git or repo.
+
+.PARAMETER Action
+  setup (the default) or list. virtualization and sshd also have enable and
+  disable, and git has ssh_key.
+
+.PARAMETER Item
+  virtualization enable|disable: hyperv, wsl2 or virtualbox.
+  git ssh_key: add or remove.
+
 .PARAMETER Config
   The YAML configuration. Default: windows-build-setup.yaml next to the
   script, or the built-in defaults if there is none.
@@ -18,13 +30,31 @@
   Show what would change, and change nothing. Doesn't need elevation.
 
 .PARAMETER NoRestart
-  Don't restart Windows; say that it is needed.
+  Don't restart Windows; say that it is needed. Only "all setup" restarts.
 
 .PARAMETER Resume
   Used by the scheduled task.
+
+.EXAMPLE
+  .\windows-build-setup.ps1 -DryRun
+
+.EXAMPLE
+  .\windows-build-setup.ps1 virtualization enable wsl2
+
+.EXAMPLE
+  .\windows-build-setup.ps1 git ssh_key add
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
+  [Parameter(Position = 0)]
+  [ValidateSet('all', 'virtualization', 'accounts', 'packages',
+    'package_system', 'posix_env', 'sshd', 'git', 'repo')]
+  [string]$Section = 'all',
+  [Parameter(Position = 1)]
+  [ValidateSet('setup', 'list', 'enable', 'disable', 'ssh_key')]
+  [string]$Action = 'setup',
+  [Parameter(Position = 2)]
+  [string]$Item,
   [string]$Config,
   [switch]$DryRun,
   [switch]$NoRestart,
@@ -42,6 +72,8 @@ $SshDir = Join-Path $env:SystemRoot 'System32\OpenSSH'
 $script:Results = @()
 $script:RebootNeeded = $false
 $script:NativeExit = 0
+$script:ListOnly = $false
+$script:GitHubKeyMissing = $false
 
 # --- Configuration ----------------------------------------------------------
 
@@ -281,9 +313,11 @@ function Merge-Config($Default, $User, [string]$Path) {
   $merged
 }
 
-# The settings that can use {{ variables }}; below git.config, all of them can
-$Templated = 'ssh_key.path', 'ssh_key.comment', 'github.title', 'repo.url',
-  'repo.path', 'sshd.authorized_keys'
+# Variables in these sections stand for the account being set up, and are
+# filled in for each one. Everywhere else they stand for the account that
+# starts the setup, and are filled in once: the machine's settings have to
+# stay the same when another account continues.
+$AccountSections = 'ssh_key', 'git', 'github', 'repo'
 
 function Assert-Templates($Value, [string]$Path) {
   if ($Value -is [Collections.IDictionary]) {
@@ -292,18 +326,36 @@ function Assert-Templates($Value, [string]$Path) {
       Assert-Templates $Value[$key] $name
     }
   } elseif ($Value -is [array]) {
-    foreach ($item in $Value) { Assert-Templates $item $Path }
+    foreach ($entry in $Value) { Assert-Templates $entry $Path }
   } elseif ("$Value".Contains('{{')) {
-    if ($Path -notin $Templated -and $Path -notlike 'git.config.*') {
-      throw "'$Path' can't use {{ variables }}"
-    }
     try { [void](Expand-Template "$Value") }
     catch { throw "'$Path': $($_.Exception.Message)" }
   }
 }
 
+function Expand-Value($Value) {
+  if ($Value -is [Collections.IDictionary]) {
+    $map = [ordered]@{}
+    foreach ($key in $Value.Keys) { $map[$key] = Expand-Value $Value[$key] }
+    return $map
+  }
+  if ($Value -is [array]) {
+    return , @(foreach ($entry in $Value) { Expand-Value $entry })
+  }
+  if ($Value -is [string]) { return Expand-Template $Value }
+  $Value
+}
+
+function Expand-MachineConfig($C) {
+  $map = [ordered]@{}
+  foreach ($key in $C.Keys) {
+    $map[$key] = if ($key -in $AccountSections) { $C[$key] }
+    else { Expand-Value $C[$key] }
+  }
+  $map
+}
+
 function Assert-Config($C) {
-  Assert-Templates $C ''
   foreach ($section in 'virtualization', 'ssh_key', 'github', 'sshd') {
     foreach ($key in 'hyperv', 'wsl2', 'virtualbox', 'enabled', 'add_ssh_key') {
       if ($C[$section].Contains($key)) { [void](Test-On $C[$section][$key]) }
@@ -356,6 +408,8 @@ function Read-Config([string]$Path) {
         $user = ConvertFrom-SimpleYaml ([IO.File]::ReadAllLines($Path))
       }
       $merged = Merge-Config (Get-DefaultConfig) $user ''
+      Assert-Templates $merged ''
+      $merged = Expand-MachineConfig $merged
       Assert-Config $merged
     } catch {
       throw "${Path}: $($_.Exception.Message)"
@@ -374,7 +428,7 @@ function Read-PublicKeys($Entries, [string]$Base) {
   $isKey = '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
   foreach ($entry in $Entries) {
     if ($entry -match $isKey) { $entry.Trim(); continue }
-    $file = Expand-Template $entry
+    $file = $entry
     if (-not [IO.Path]::IsPathRooted($file)) { $file = Join-Path $Base $file }
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
       throw "sshd.authorized_keys: no such file: $file"
@@ -409,16 +463,49 @@ function Expand-Template([string]$Text) {
 
 # --- Running steps ----------------------------------------------------------
 
-function Write-Result([string]$Status, [string]$Name, [string]$Note) {
-  $color = @{
-    ok = 'Green'; changed = 'Cyan'; would = 'Cyan'
-    skipped = 'Yellow'; failed = 'Red'
-  }[$Status]
-  Write-Host ('[{0,-7}] ' -f $Status) -ForegroundColor $color -NoNewline
-  Write-Host $Name
-  if ($Note) { Write-Host "          $Note" }
-  $script:Results += [pscustomobject]@{ Status = $Status; Name = $Name }
+# The marks of scripts/doctor-lib.sh. The font of the old Windows console may
+# not have them, so only terminals known to have them get them.
+function Get-Marks {
+  $modern = ($env:WT_SESSION -or $env:TERM_PROGRAM) -and
+    -not [Console]::IsOutputRedirected
+  $yes = if ($modern) { [string][char]0x2713 } else { [string][char]0x221A }
+  $no = if ($modern) { [string][char]0x2717 } else { 'x' }
+  @{
+    ok = $yes, 'Green', ''
+    changed = $yes, 'Green', ' (done)'
+    enabled = $yes, 'Green', ' (on)'
+    failed = $no, 'Red', ' (failed)'
+    skipped = '!', 'Yellow', ' (skipped)'
+    missing = '!', 'Yellow', ' (missing)'
+    would = '+', 'Cyan', ' (would change)'
+    disabled = '-', 'Gray', ' (off)'
+    running = '>', 'Cyan', ' ...'
+  }
 }
+
+function Write-Color([string]$Text, [string]$Color, [switch]$NoNewline) {
+  if ($env:NO_COLOR) { Write-Host $Text -NoNewline:$NoNewline }
+  else { Write-Host $Text -ForegroundColor $Color -NoNewline:$NoNewline }
+}
+
+function Write-Mark([string]$Status, [string]$Name) {
+  $mark, $color, $after = (Get-Marks)[$Status]
+  Write-Color "  $mark " $color -NoNewline
+  Write-Host "$Name$after"
+}
+
+function Write-Section([string]$Title) { Write-Color "`n=== $Title ===" 'Cyan' }
+
+function Write-Result([string]$Status, [string]$Name, [string]$Note) {
+  Write-Mark $Status $Name
+  if ($Note) { Write-Host "    $Note" }
+  $script:Results += [pscustomobject]@{
+    Status = $Status; Name = $Name; Note = $Note
+  }
+}
+
+# Ends a step that can't be done yet, for a reason that isn't an error
+function Skip-Step([string]$Why) { throw "skip: $Why" }
 
 # Runs $StepSet only if $StepTest says that the step isn't done, then tests
 # again. The long parameter names keep them from hiding the callers' variables
@@ -428,8 +515,12 @@ function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
   $rebootBefore = $script:RebootNeeded
   try {
     if (& $StepTest) { Write-Result ok $StepName; return }
-    if ($DryRun) { Write-Result would $StepName; return }
-    Write-Host "[...    ] $StepName"
+    if ($DryRun) {
+      $status = if ($script:ListOnly) { 'missing' } else { 'would' }
+      Write-Result $status $StepName
+      return
+    }
+    Write-Mark running $StepName
     & $StepSet | Out-Host
     $askedForReboot = $script:RebootNeeded -and -not $rebootBefore
     if (-not $askedForReboot -and -not (& $StepTest)) {
@@ -437,7 +528,10 @@ function Invoke-Step([string]$StepName, [scriptblock]$StepTest,
     }
     Write-Result changed $StepName
   } catch {
-    Write-Result failed $StepName $_.Exception.Message
+    $message = $_.Exception.Message
+    if ($message.StartsWith('skip: ')) {
+      Write-Result skipped $StepName $message.Substring(6)
+    } else { Write-Result failed $StepName $message }
   }
 }
 
@@ -531,11 +625,10 @@ function Test-CpuVirtualization {
   [bool]$cpu.VirtualizationFirmwareEnabled
 }
 
-function Install-Virtualization($C) {
-  $v = $C.virtualization
-  $hyperv = Test-On $v.hyperv
-  $wsl2 = Test-On $v.wsl2
-  $vbox = Test-On $v.virtualbox
+function Install-Virtualization($V) {
+  $hyperv = Test-On $V.hyperv
+  $wsl2 = Test-On $V.wsl2
+  $vbox = Test-On $V.virtualbox
   if (-not ($hyperv -or $wsl2 -or $vbox)) { return }
   if (-not (Test-CpuVirtualization)) {
     Write-Result failed 'CPU virtualization' `
@@ -544,15 +637,90 @@ function Install-Virtualization($C) {
   }
   if ($hyperv) { Install-Feature 'Microsoft-Hyper-V' 'Hyper-V' }
   # WSL2 needs only this one. Microsoft-Windows-Subsystem-Linux is for WSL1.
-  if ($wsl2) { Install-Feature 'VirtualMachinePlatform' 'WSL2: VM platform' }
+  if ($wsl2) {
+    Install-Feature 'VirtualMachinePlatform' 'WSL2: VM platform'
+    if ($script:RebootNeeded -or (Test-RestartPending)) {
+      Write-Host '    WSL2 itself is installed after the restart.'
+    } else { Install-Wsl }
+  }
   if ($vbox) {
     # Without it VirtualBox stops with VERR_NEM_NOT_AVAILABLE beside Hyper-V
-    if ($hyperv -or $wsl2) {
+    if ($hyperv -or $wsl2 -or (Get-FeatureState 'Microsoft-Hyper-V') -eq 1 -or
+      (Get-FeatureState 'VirtualMachinePlatform') -eq 1) {
       Install-Feature 'HypervisorPlatform' 'VirtualBox beside Hyper-V'
     }
     # Often installed without Chocolatey, so look for the program itself
     if (Find-WindowsCommand 'VBoxManage') { Write-Result ok 'VirtualBox' }
-    else { Install-ChocoPackage 'virtualbox' }
+    else {
+      if (-not (Get-Choco)) { Install-Choco }
+      Install-ChocoPackage 'virtualbox'
+    }
+  }
+}
+
+function Test-Wsl {
+  $env:WSL_UTF8 = '1'
+  try { [void](Get-NativeOutput { wsl.exe --version }) } catch { return $false }
+  $script:NativeExit -eq 0
+}
+
+function Install-Wsl {
+  Invoke-Step 'WSL2' { Test-Wsl } {
+    Invoke-Interactive "$env:SystemRoot\System32\wsl.exe" `
+      '--install --no-distribution'
+  }
+}
+
+function Test-Virtualization([string]$Name) {
+  switch ($Name) {
+    'hyperv' { (Get-FeatureState 'Microsoft-Hyper-V') -eq 1 }
+    'wsl2' { (Get-FeatureState 'VirtualMachinePlatform') -eq 1 -and (Test-Wsl) }
+    'virtualbox' { [bool](Find-WindowsCommand 'VBoxManage') }
+  }
+}
+
+function Show-Virtualization($V) {
+  if (-not (Test-CpuVirtualization)) {
+    Write-Result disabled 'CPU virtualization' `
+      'Turn on VT-x or AMD-V in the BIOS.'
+  }
+  foreach ($name in 'hyperv', 'wsl2', 'virtualbox') {
+    $have = Test-Virtualization $name
+    $want = Test-On $V[$name]
+    $note = if ($have -and -not $want) { 'The configuration has it off.' }
+    elseif ($want -and -not $have) { 'The configuration has it on.' }
+    Write-Result $(if ($have) { 'enabled' } else { 'disabled' }) $name $note
+  }
+}
+
+# Virtual machines and WSL distributions stay on the disk
+function Disable-Virtualization([string]$Name) {
+  if ($Name -eq 'virtualbox') {
+    Invoke-Step 'remove VirtualBox' { -not (Test-Virtualization 'virtualbox') } {
+      if ((Get-ChocoInstalled) -notcontains 'virtualbox') {
+        Skip-Step ('It was installed without Chocolatey. Remove it in ' +
+          'Settings > Apps.')
+      }
+      $choco = Get-Choco
+      Invoke-Checked { & $choco uninstall -y virtualbox } 0, 3010, 1641
+      if ($global:LASTEXITCODE -ne 0) { $script:RebootNeeded = $true }
+      $script:ChocoInstalled = $null
+    }
+    return
+  }
+  $feature = @{
+    hyperv = 'Microsoft-Hyper-V'; wsl2 = 'VirtualMachinePlatform'
+  }[$Name]
+  Invoke-Step "turn off $Name" { (Get-FeatureState $feature) -ne 1 } {
+    $type = (Get-CimInstance Win32_OperatingSystem).ProductType
+    if ($Name -eq 'hyperv' -and $type -ne 1) {
+      $r = Uninstall-WindowsFeature Hyper-V
+      if ("$($r.RestartNeeded)" -ne 'No') { $script:RebootNeeded = $true }
+    } else {
+      $r = Disable-WindowsOptionalFeature -Online -NoRestart `
+        -FeatureName $feature
+      if ($r.RestartNeeded) { $script:RebootNeeded = $true }
+    }
   }
 }
 
@@ -727,6 +895,27 @@ function Install-Sshd($C) {
       [IO.File]::WriteAllLines($conf, $new)
       Restart-Service sshd
     }
+  }
+}
+
+function Disable-Sshd {
+  Invoke-Step 'turn off sshd' {
+    $svc = Get-Service sshd -ErrorAction SilentlyContinue
+    $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
+      -ErrorAction SilentlyContinue
+    (-not $svc -or ($svc.Status -eq 'Stopped' -and
+        $svc.StartType -eq 'Disabled')) -and
+      (-not $rule -or "$($rule.Enabled)" -ne 'True')
+  } {
+    if ($env:SSH_CONNECTION) {
+      throw 'you are signed in over SSH, and this would lock you out'
+    }
+    if (Get-Service sshd -ErrorAction SilentlyContinue) {
+      Set-Service -Name sshd -StartupType Disabled
+      Stop-Service sshd
+    }
+    Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
+      -ErrorAction SilentlyContinue | Set-NetFirewallRule -Enabled False
   }
 }
 
@@ -1007,14 +1196,14 @@ function Get-FlatSettings($Map, [string]$Prefix) {
 }
 
 function Get-KeyPath($C) {
-  if ($C.ssh_key.path) { return Expand-Template $C.ssh_key.path }
+  if ($C.ssh_key.path) { return $C.ssh_key.path }
   "$env:USERPROFILE\.ssh\id_$($C.ssh_key.type)"
 }
 
 function New-SshKey($C) {
   $path = Get-KeyPath $C
   Invoke-Step "ssh key: $path" { Test-Path -LiteralPath $path } {
-    $comment = Expand-Template $C.ssh_key.comment
+    $comment = $C.ssh_key.comment
     if (-not $comment) { $comment = "$env:USERNAME@$env:COMPUTERNAME" }
     [void](New-Item -ItemType Directory -Force (Split-Path $path))
     # Asks for a passphrase. The one of Windows sets permissions that all
@@ -1037,7 +1226,6 @@ function Find-Git($C) {
 
 function Set-GitConfig($C) {
   $settings = @(Get-FlatSettings $C.git.config '')
-  foreach ($s in $settings) { $s.Value = Expand-Template $s.Value }
   if (-not $settings.Count) {
     Write-Result skipped 'git config' 'No git.config in the configuration.'
     return
@@ -1068,41 +1256,78 @@ function Set-GitConfig($C) {
   }
 }
 
-function Add-GitHubKey($C) {
+# The id of this account's key at GitHub, or nothing if it isn't there. Skips
+# the step if gh can't tell, because signing in is up to the person.
+function Get-GitHubKeyId($C) {
   $pub = "$(Get-KeyPath $C).pub"
-  $title = Expand-Template $C.github.title
-  Invoke-Step "GitHub: ssh key '$title'" {
-    $gh = Find-WindowsCommand 'gh'
-    if (-not $gh -or -not (Test-Path $pub)) { return $false }
-    $login = Get-NativeOutput { & $gh api user --jq .login }
-    if ($script:NativeExit -ne 0) { return $false }
-    $keys = Get-NativeOutput { & $gh api "users/$login/keys" --jq '.[].key' }
-    if ($script:NativeExit -ne 0) { return $false }
-    $mine = ((Get-Content $pub -TotalCount 1) -split '\s+')[0..1] -join ' '
-    $keys -contains $mine
-  } {
-    $gh = Find-WindowsCommand 'gh'
-    if (-not $gh) { throw 'gh is not installed: add it to packages' }
-    if (-not (Test-Path $pub)) { throw "no public key: $pub" }
-    [void](Get-NativeOutput { & $gh auth status --hostname github.com })
-    $scope = '--hostname github.com --scopes admin:public_key'
-    if ($script:NativeExit -ne 0) {
-      Invoke-Interactive $gh "auth login $scope --git-protocol ssh --skip-ssh-key"
+  $gh = Find-WindowsCommand 'gh'
+  if (-not $gh) { Skip-Step 'gh is not installed: add it to packages.choco.' }
+  $login = Get-NativeOutput { & $gh api user --jq .login }
+  if ($script:NativeExit -ne 0) {
+    Skip-Step ("gh isn't signed in for $env:USERNAME (or can't reach " +
+      'GitHub). Sign in, then run this step again:' +
+      "`n      gh auth login --hostname github.com --git-protocol ssh " +
+      '--scopes admin:public_key --skip-ssh-key' +
+      "`n      .\windows-build-setup.ps1 git ssh_key add")
+  }
+  if (-not (Test-Path $pub)) { return }
+  # No double quotes in here: Windows PowerShell would drop them
+  $keys = Get-NativeOutput {
+    & $gh api --paginate "users/$login/keys" --jq '.[] | [.id, .key] | @tsv'
+  }
+  if ($script:NativeExit -ne 0) { throw "gh can't list the keys: $keys" }
+  $mine = ((Get-Content $pub -TotalCount 1) -split '\s+')[0..1] -join ' '
+  foreach ($line in $keys) {
+    $id, $key = $line -split "`t", 2
+    if ($key -ceq $mine) { return $id }
+  }
+}
+
+function Invoke-GitHubKey([scriptblock]$Command) {
+  $output = Get-NativeOutput $Command
+  if ($script:NativeExit -eq 0) { $output; return }
+  if ("$output" -match 'admin:public_key|HTTP 40[34]') {
+    Skip-Step ("gh may not change your keys yet. Allow it, then run this " +
+      'step again:' +
+      "`n      gh auth refresh --hostname github.com " +
+      '--scopes admin:public_key')
+  }
+  throw "gh: $output"
+}
+
+function Add-GitHubKey($C) {
+  $title = $C.github.title
+  Invoke-Step "GitHub: add ssh key '$title'" { [bool](Get-GitHubKeyId $C) } {
+    $pub = "$(Get-KeyPath $C).pub"
+    if (-not (Test-Path $pub)) {
+      throw "no public key: $pub (git setup makes one)"
     }
-    $add = 'ssh-key add "{0}" --title "{1}"' -f $pub, $title
-    try { Invoke-Interactive $gh $add }
-    catch {
-      # Signed in, but without permission to add keys
-      Invoke-Interactive $gh "auth refresh $scope"
-      Invoke-Interactive $gh $add
-    }
+    $gh = Find-WindowsCommand 'gh'
+    Invoke-GitHubKey { & $gh ssh-key add $pub --title $title }
+  }
+  $script:GitHubKeyMissing = $script:Results[-1].Status -in 'skipped', 'failed'
+}
+
+# Only at GitHub; the key itself stays on this machine
+function Remove-GitHubKey($C) {
+  Invoke-Step 'GitHub: remove ssh key' { -not (Get-GitHubKeyId $C) } {
+    $gh = Find-WindowsCommand 'gh'
+    $id = Get-GitHubKeyId $C
+    Invoke-GitHubKey { & $gh ssh-key delete $id --yes }
   }
 }
 
 function Copy-Repo($C) {
   if (-not $C.repo.url) { return }
-  $url = Expand-Template $C.repo.url
-  $path = Expand-Template $C.repo.path
+  $url = $C.repo.url
+  $path = $C.repo.path
+  if ($script:GitHubKeyMissing -and $url -match '^(git@|ssh://)' -and
+    -not (Test-Path "$path\.git")) {
+    Write-Result skipped "repo: $path" (
+      'It is cloned over SSH, which needs the key at GitHub first. Then run: ' +
+      '.\windows-build-setup.ps1 repo setup')
+    return
+  }
   Invoke-Step "repo: $path" { Test-Path "$path\.git" } {
     if ((Test-Path $path) -and @(Get-ChildItem $path -Force).Count) {
       throw "$path has files in it, but isn't a git repository"
@@ -1132,16 +1357,7 @@ git clone -c core.fileMode=false "$HAKO_REPO_URL" "$(cygpath -u "$HAKO_REPO_PATH
   }
 }
 
-function Install-Wsl {
-  Invoke-Step 'WSL2' {
-    $env:WSL_UTF8 = '1'
-    [void](Get-NativeOutput { wsl.exe --version })
-    $script:NativeExit -eq 0
-  } {
-    Invoke-Interactive "$env:SystemRoot\System32\wsl.exe" `
-      '--install --no-distribution'
-  }
-}
+
 
 # --- Continuing after a restart ---------------------------------------------
 
@@ -1224,37 +1440,186 @@ function Test-RestartPending {
 
 # --- Main -------------------------------------------------------------------
 
-function Install-Machine($C) {
+$Commands = [ordered]@{
+  all = 'setup', 'list'
+  virtualization = 'setup', 'list', 'enable', 'disable'
+  accounts = 'setup', 'list'
+  packages = 'setup', 'list'
+  posix_env = 'setup', 'list'
+  sshd = 'setup', 'list', 'enable', 'disable'
+  git = 'setup', 'list', 'ssh_key'
+  repo = 'setup', 'list'
+}
+
+function Assert-Command([string]$What, [string]$Do, [string]$Which) {
+  if ($Do -notin $Commands[$What]) {
+    throw "$What has no '$Do'. It has: $($Commands[$What] -join ', ')"
+  }
+  $choices = if ($What -eq 'virtualization' -and $Do -in 'enable', 'disable') {
+    'hyperv', 'wsl2', 'virtualbox'
+  } elseif ($Do -eq 'ssh_key') { 'add', 'remove' }
+  if ($choices -and $Which -notin $choices) {
+    throw "$What $Do needs one of: $($choices -join ', ')"
+  }
+  if (-not $choices -and $Which) { throw "$What $Do takes nothing after it" }
+}
+
+function Install-Packages($C) {
+  Write-Section 'Packages'
   Install-Choco
-  Install-Virtualization $C
   foreach ($name in $C.packages.choco) { Install-ChocoPackage $name }
-  if (Test-On $C.posix_env.git_bash.enabled) { Install-ChocoPackage 'git' }
-  foreach ($name in $C.accounts) { Install-Account $name }
-  Install-OpenSsh 'Client' 'ssh-keygen.exe'
-  if (Test-On $C.sshd.enabled) { Install-Sshd $C }
+}
+
+function Install-PosixEnvs($C) {
+  Write-Section 'MSYS2 and Cygwin'
   $e = $C.posix_env
+  if (Test-On $e.git_bash.enabled) { Install-ChocoPackage 'git' }
   if (Test-On $e.msys2.enabled) { Install-Msys2 $e.msys2 }
   if (Test-On $e.cygwin.enabled) { Install-Cygwin $e.cygwin }
   foreach ($name in Get-EnabledEnvs $C) { Set-PosixPath $name $e[$name] }
 }
 
-function Install-ForAccount($C) {
-  if (Test-On $C.virtualization.wsl2) { Install-Wsl }
+function Set-Shares($C) {
+  Write-Section "Shared directories of $env:USERNAME"
   foreach ($name in Get-EnabledEnvs $C) { Set-Share $name $C.posix_env[$name] }
+}
+
+function Set-Git($C) {
+  Write-Section "SSH key and git of $env:USERNAME"
   if (Test-On $C.ssh_key.enabled) { New-SshKey $C }
   Set-GitConfig $C
   if (Test-On $C.github.add_ssh_key) { Add-GitHubKey $C }
+}
+
+function Install-Machine($C) {
+  Install-Packages $C
+  Write-Section 'Virtualization'
+  Install-Virtualization $C.virtualization
+  if ($C.accounts.Count) { Write-Section 'Accounts' }
+  foreach ($name in $C.accounts) { Install-Account $name }
+  Write-Section 'OpenSSH'
+  Install-OpenSsh 'Client' 'ssh-keygen.exe'
+  if (Test-On $C.sshd.enabled) { Install-Sshd $C }
+  Install-PosixEnvs $C
+}
+
+# $C with the variables filled in for this account
+function Install-ForAccount($C) {
+  Set-Shares $C
+  Set-Git $C
+  Write-Section 'Repository'
   Copy-Repo $C
+}
+
+function Get-Accounts($C) {
+  if ($C.accounts.Count) { $C.accounts } else { $env:USERNAME }
+}
+
+# One section, for the machine and the account that runs the script
+function Invoke-Section($C, [string]$What, [string]$Do, [string]$Which) {
+  $mine = Expand-Value $C
+  switch ($What) {
+    'virtualization' {
+      if ($Do -eq 'list') { Show-Virtualization $C.virtualization }
+      elseif ($Do -eq 'setup') { Install-Virtualization $C.virtualization }
+      else {
+        $on = $Do -eq 'enable'
+        if ($on) {
+          $only = @{ hyperv = $false; wsl2 = $false; virtualbox = $false }
+          $only[$Which] = $true
+          Install-Virtualization $only
+        } else { Disable-Virtualization $Which }
+        if ((Test-On $C.virtualization[$Which]) -ne $on) {
+          Write-Host ("Note: virtualization.$Which is $(-not $on) in the " +
+            'configuration. Change it there too, or "all setup" and ' +
+            '"virtualization setup" go by that.') -ForegroundColor Yellow
+        }
+      }
+    }
+    'accounts' {
+      if (-not $C.accounts.Count) {
+        Write-Host 'The configuration has no accounts to create.'
+      }
+      foreach ($name in $C.accounts) { Install-Account $name }
+    }
+    'packages' { Install-Packages $C }
+    'posix_env' {
+      if (-not (Get-Choco)) { Install-Choco }
+      Install-PosixEnvs $C
+      if (@(Get-Accounts $C) -contains $env:USERNAME) { Set-Shares $C }
+      else {
+        Write-Result skipped 'shared directories' (
+          "$env:USERNAME isn't in accounts. Run this as: " +
+          ($C.accounts -join ', '))
+      }
+    }
+    'sshd' {
+      if ($Do -eq 'disable') { Disable-Sshd }
+      elseif ($Do -ne 'enable' -and -not (Test-On $C.sshd.enabled)) {
+        $svc = Get-Service sshd -ErrorAction SilentlyContinue
+        $state = if ($svc -and $svc.Status -eq 'Running') { 'enabled' }
+        else { 'disabled' }
+        Write-Result $state 'sshd' (
+          'sshd.enabled is off in the configuration. To turn it on anyway: ' +
+          '.\windows-build-setup.ps1 sshd enable')
+      } else { Install-Sshd $C }
+    }
+    'git' {
+      if ($Do -ne 'ssh_key') { Set-Git $mine }
+      elseif ($Which -eq 'add') { Add-GitHubKey $mine }
+      else { Remove-GitHubKey $mine }
+    }
+    'repo' { Copy-Repo $mine }
+  }
 }
 
 function Get-FailedCount {
   @($script:Results | Where-Object { $_.Status -eq 'failed' }).Count
 }
 
+function Write-Summary {
+  Write-Section 'Summary'
+  # Each status once, in this order, leaving out those that didn't happen
+  foreach ($status in 'ok', 'enabled', 'disabled', 'changed', 'would',
+    'missing', 'skipped', 'failed') {
+    $count = @($script:Results | Where-Object { $_.Status -eq $status }).Count
+    if ($count) {
+      $mark, $color, $after = (Get-Marks)[$status]
+      $label = if ($after) { $after.Trim(' ()') } else { 'already set up' }
+      Write-Color "  $mark " $color -NoNewline
+      Write-Host "$count $label"
+    }
+  }
+  $todo = @($script:Results | Where-Object { $_.Status -in 'skipped', 'failed' })
+  if ($todo.Count) {
+    Write-Section 'To do'
+    foreach ($r in $todo) { Write-Again $r }
+  }
+  if ($DryRun -and -not $script:ListOnly) {
+    Write-Host "`nDry run: nothing was changed."
+  }
+}
+
+# Repeats a result without counting it again
+function Write-Again($Result) {
+  Write-Mark $Result.Status $Result.Name
+  if ($Result.Note) { Write-Host "    $($Result.Note)" }
+}
+
+function Save-RestartNeeded {
+  [void](New-Item -ItemType Directory -Force $StateDir)
+  Write-UnixFile (Join-Path $StateDir 'restart-needed') (Get-BootTime)
+}
+
 function Invoke-Main {
-  if (-not $Config) {
-    $beside = Join-Path $PSScriptRoot 'windows-build-setup.yaml'
-    if (Test-Path $beside) { $Config = $beside }
+  $what = if ($Section -eq 'package_system') { 'packages' } else { $Section }
+  Assert-Command $what $Action $Item
+  if ($Action -eq 'list') { $script:DryRun = $true; $script:ListOnly = $true }
+
+  # config.json is beside the copy that the scheduled task runs
+  foreach ($file in 'windows-build-setup.yaml', 'config.json') {
+    $beside = Join-Path $PSScriptRoot $file
+    if (-not $Config -and (Test-Path $beside)) { $Config = $beside }
   }
   $c = Read-Config $Config
   $from = if ($Config) { $Config } else { 'built-in defaults' }
@@ -1263,23 +1628,35 @@ function Invoke-Main {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $admin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-  if (-not $admin -and -not $DryRun) {
+  if (-not $admin -and -not $DryRun -and $what -notin 'git', 'repo') {
     throw 'Run this in PowerShell as Administrator (or use -DryRun).'
   }
   # Set when started from a POSIX shell; it would move their home directories
   Remove-Item Env:HOME -ErrorAction SilentlyContinue
 
-  Write-Host "`nMachine: $env:COMPUTERNAME"
+  if ($what -ne 'all') {
+    if ($what -notin 'packages', 'posix_env' -and
+      -not ($what -eq 'git' -and $Action -ne 'ssh_key')) {
+      Write-Section $what
+    }
+    Invoke-Section $c $what $Action $Item
+    Write-Summary
+    if ($script:RebootNeeded) {
+      Save-RestartNeeded
+      Write-Host 'Restart Windows for this to take effect.' `
+        -ForegroundColor Yellow
+    }
+    return
+  }
+
   Install-Machine $c
 
   $me = $env:USERNAME
-  $accounts = @($c.accounts)
-  if (-not $accounts.Count) { $accounts = @($me) }
+  $accounts = @(Get-Accounts $c)
   $restart = $script:RebootNeeded -or (Test-RestartPending)
 
   if ($accounts -contains $me -and -not $restart) {
-    Write-Host "`nAccount: $me"
-    Install-ForAccount $c
+    Install-ForAccount (Expand-Value $c)
     if (-not $DryRun -and -not (Get-FailedCount)) {
       Save-State $c
       Write-UnixFile (Join-Path $StateDir "done-$me") (Get-ConfigHash $c)
@@ -1293,20 +1670,18 @@ function Invoke-Main {
   $later = @($accounts | Where-Object {
       ($_ -ne $me -or $restart) -and -not (Test-AccountDone $c $_) })
   if ($later.Count) {
-    Write-Host "`nLater"
+    Write-Section 'Later'
     if (-not $DryRun) { Save-State $c }
     foreach ($name in $later) { Register-Resume $c $name }
   }
 
-  Write-Host ''
-  $script:Results | Group-Object Status | Sort-Object Name | ForEach-Object {
-    Write-Host ('{0,4} {1}' -f $_.Count, $_.Name)
+  Write-Summary
+  if ($DryRun) { return }
+  $next = if ($later.Count) {
+    "Then sign in as $($later -join ', ') to continue."
   }
-  if ($DryRun) { Write-Host 'Dry run: nothing was changed.' }
-  elseif ($restart) {
-    [void](New-Item -ItemType Directory -Force $StateDir)
-    Write-UnixFile (Join-Path $StateDir 'restart-needed') (Get-BootTime)
-    $next = "Then sign in as $($later -join ', ') to continue."
+  if ($restart) {
+    Save-RestartNeeded
     # A continued run never restarts by itself, so it can't go round in circles
     if ($NoRestart -or $Resume -or (Get-FailedCount)) {
       Write-Host "Restart Windows to finish. $next" -ForegroundColor Yellow
@@ -1318,10 +1693,6 @@ function Invoke-Main {
     }
   } elseif ($later.Count) {
     Write-Host "Sign in as $($later -join ', ') to continue."
-  }
-  if (Get-FailedCount) {
-    Write-Host 'Some steps failed. Fix them and run the script again.' `
-      -ForegroundColor Red
   }
 }
 

@@ -24,17 +24,78 @@ notepad windows-build-setup.yaml
 Without a configuration file it uses the defaults [below](#configuration).
 `-Config <file>` uses another file.
 
-## What happens
+## Setting up a builder account
 
-1. **The machine:** Windows features, Chocolatey and its packages, accounts,
-   OpenSSH, MSYS2 and Cygwin.
-2. **A restart,** if a Windows feature needs one, after a warning.
+You start it once, as an administrator. It continues by itself for `builder`:
+
+1. **As an administrator,** write the configuration, with `builder` under
+   `accounts`. If others connect over SSH, put their public keys in the file
+   that `sshd.authorized_keys` names. Then run the script.
+2. **It sets up the machine:** Windows features, Chocolatey and its packages,
+   the account, OpenSSH, MSYS2 and Cygwin.
+3. **Windows restarts,** if a feature needs it, after a warning.
    `shutdown.exe /a` stops it; `-NoRestart` leaves it to you.
-3. **Each account:** the shared directories, SSH key, git settings, GitHub and
-   the clone. For an account other than yours, or after a restart, this
-   continues in a window that opens when that account signs in. It may ask for
-   a passphrase for the new key, and for your GitHub sign-in.
+4. **Sign in as `builder`,** at the machine itself. A window opens and sets up
+   the shared directories, SSH key, git and the clone. It asks for a
+   passphrase for the new key.
+5. **Still as `builder`,** do what the list at the end names. To add the key
+   to GitHub, sign in to `gh` first: each account has its own sign-in, so the
+   administrator's doesn't count.
 
+   ```powershell
+   gh auth login --hostname github.com --git-protocol ssh `
+     --scopes admin:public_key --skip-ssh-key
+   ```
+
+   Then, in PowerShell as Administrator:
+
+   ```powershell
+   cd C:\ProgramData\hako\windows-build-setup
+   Set-ExecutionPolicy Bypass -Scope Process
+   .\windows-build-setup.ps1 git ssh_key add
+   .\windows-build-setup.ps1 repo setup      # if the clone waited for the key
+   ```
+
+To set up only your own account, leave `accounts` empty. Then steps 4 and 5
+are yours, right away if no restart is needed.
+
+**What isn't ready is skipped, not failed.** If `gh` isn't installed, isn't
+signed in, or may not change your keys, the script says so with the commands
+to run, and goes on. A clone over SSH then waits too.
+
+## Commands
+
+```text
+windows-build-setup.ps1 [section] [action] [-Config file] [-DryRun]
+```
+
+| Command | What it does |
+|---|---|
+| (nothing), `all setup` | everything, and the restart |
+| `virtualization setup` | what the configuration turns on |
+| `virtualization enable`, `disable` + `hyperv`, `wsl2` or `virtualbox` | only that one, whatever the configuration says |
+| `accounts setup` | creates the accounts |
+| `packages setup` (or `package_system setup`) | Chocolatey and its packages |
+| `posix_env setup` | MSYS2 and Cygwin, and your shared directories |
+| `sshd setup`, `enable`, `disable` | the SSH server |
+| `git setup` | SSH key, git settings and, if configured, the key at GitHub |
+| `git ssh_key add`, `git ssh_key remove` | your key at GitHub; the local key stays |
+| `repo setup` | the clone |
+| any section + `list` | what is there and what is missing; changes nothing |
+
+- `enable` and `disable` don't edit the configuration. If it says otherwise,
+  the script tells you, because the next `setup` goes by the configuration.
+- Only `all setup` restarts Windows and continues for other accounts.
+- `disable` keeps virtual machines and WSL distributions on the disk, but
+  they don't start without the feature. `sshd disable` refuses to run over
+  SSH.
+- `git` and `repo` don't need an elevated window.
+
+The marks are those of `scripts/doctor`: a check mark for done, `x` for
+failed, `!` for skipped or missing, and `+` for what a dry run would change.
+`NO_COLOR` turns off the colours.
+
+## Running it again
 **Run it as often as you like.** Each step looks at the machine and only
 changes what is missing. If a step fails, the others still run: fix the cause
 and start it again. It never deletes your files, and it stops instead of
@@ -93,14 +154,14 @@ this way nothing has to be downloaded to read the file.
 
 | Variable | Filled in with |
 |---|---|
-| `{{ home }}` | the Windows profile of the account being set up |
+| `{{ home }}` | the Windows profile of the account |
 | `{{ user_name }}` | its name |
 | `{{ computer_name }}` | the name of the machine |
 
-They work in `ssh_key.path`, `ssh_key.comment`, `git.config`, `github.title`,
-`repo.url` and `repo.path`. In `sshd.authorized_keys` they stand for the
-account that runs the script, because the keys are read at the start. Anywhere
-else they are an error, and so is an unknown name.
+They work in every value. In `ssh_key`, `git`, `github` and `repo` they stand
+for the account being set up. Everywhere else they stand for the account that
+starts the setup, also when `builder` continues it: those settings are about
+the machine, and have to stay the same. An unknown name is an error.
 
 A value that starts with `{{` needs quotes, as in any YAML file. Use single
 quotes, so that backslashes stay as they are: `'{{ home }}\repos\hako'`.

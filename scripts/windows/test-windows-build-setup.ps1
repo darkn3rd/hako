@@ -88,7 +88,10 @@ last: don't
       'repo:'
       '  url: https://example.com/{{ user_name }}/hako.git'))
   $v = Read-Config "$tmp\vars.yaml"
-  Assert-Equal (Expand-Template $v.ssh_key.comment) `
+  Assert-Equal $v.ssh_key.comment '{{ user_name }}@{{computer_name}}' `
+    'variables of the account are kept for later'
+  $v = Expand-Value $v
+  Assert-Equal $v.ssh_key.comment `
     "$env:USERNAME@$env:COMPUTERNAME" 'variables are filled in'
   $git = Find-Git $v
   if ($git) {
@@ -104,9 +107,8 @@ last: don't
         "name = $env:USERNAME")) $true 'variables in git.config'
   } else { Write-Host 'skip  variables in git.config: no git' }
   $bad = [ordered]@{
-    "accounts:`n  - '{{ user_name }}'" = "*'accounts' can't use*"
-    "sshd:`n  config:`n    Banner: x{{ home }}" = "*'sshd.config.Banner' can't*"
-    "posix_env:`n  msys2:`n    root: '{{ home }}\m'" = "*msys2.root' can't use*"
+    "accounts:`n  - '{{ nobody }}'" = "*'accounts': unknown variable*"
+    "sshd:`n  config:`n    Banner: x{{ hom }}" = "*'sshd.config.Banner': unkn*"
     "repo:`n  path: '{{ hom }}\x'" = "*unknown variable 'hom'*"
     "github:`n  title: x-{{ user-name }}" = "*can't read the variable*"
     "packages:`n  winget: [a]" = "*unknown setting 'packages.winget'*"
@@ -121,6 +123,98 @@ last: don't
     [IO.File]::WriteAllText("$tmp\bad.yaml", $text)
     Assert-Throws { Read-Config "$tmp\bad.yaml" } $bad[$text] 'rejected'
   }
+
+  [IO.File]::WriteAllLines("$tmp\vars.yaml", [string[]]@(
+      'accounts:'
+      "  - '{{ user_name }}'"
+      'posix_env:'
+      '  msys2:'
+      "    root: '{{ home }}\m'"
+      '    extra_path:'
+      "      - '{{ home }}\bin'"))
+  $v = Read-Config "$tmp\vars.yaml"
+  [IO.File]::WriteAllText("$tmp\vars.json", (Get-ConfigJson $v))
+  $realUser = $env:USERNAME
+  $env:USERNAME = 'other'
+  $env:USERPROFILE = 'C:\Users\other'
+  $later = Expand-Value (Read-Config "$tmp\vars.json")
+  $env:USERNAME = $realUser
+  $env:USERPROFILE = $realProfile
+  Assert-Equal ($later.accounts -join ',') $realUser `
+    'machine settings stay the same for the next account'
+  Assert-Equal $later.posix_env.msys2.root "$realProfile\m" 'also below'
+  Assert-Equal ($later.posix_env.msys2.extra_path -join ',') `
+    "$realProfile\bin" 'also in lists'
+  Assert-Equal $later.repo.path 'C:\Users\other\repos\hako' `
+    'account settings are the next account''s'
+
+  Write-Host '== Commands'
+  Assert-Command 'all' 'setup' ''
+  Assert-Command 'virtualization' 'enable' 'wsl2'
+  Assert-Command 'git' 'ssh_key' 'remove'
+  Assert-Throws { Assert-Command 'repo' 'enable' '' } "*has no 'enable'*" 'action'
+  Assert-Throws { Assert-Command 'virtualization' 'enable' '' } `
+    '*hyperv, wsl2, virtualbox*' 'enable what'
+  Assert-Throws { Assert-Command 'git' 'ssh_key' 'x' } '*add, remove*' 'ssh_key'
+  Assert-Throws { Assert-Command 'virtualization' 'setup' 'wsl2' } `
+    '*nothing after it*' 'too much'
+
+  Write-Host '== GitHub, with a stand-in for gh'
+  $fake = "$tmp\gh"
+  [void](New-Item -ItemType Directory $fake)
+  [IO.File]::WriteAllText("$fake\gh.cmd", (@'
+@echo off
+cd /d "%~dp0"
+if "%1 %2"=="api user" (
+  if exist signed-in (echo tester& exit /b 0)
+  echo not signed in 1>&2
+  exit /b 1
+)
+if "%1"=="api" (type keys.tsv & exit /b 0)
+if "%1 %2"=="ssh-key add" goto add
+if "%1 %2 %3"=="ssh-key delete 42" (type nul > keys.tsv & exit /b 0)
+exit /b 9
+:add
+if exist no-scope goto refuse
+type new.tsv >> keys.tsv
+exit /b 0
+:refuse
+echo needs the admin:public_key scope 1>&2
+exit /b 1
+'@.Replace("`r`n", "`n").Replace("`n", "`r`n")))
+  [IO.File]::WriteAllText("$fake\keys.tsv", '')
+  [IO.File]::WriteAllText("$fake\new.tsv", "42`tssh-ed25519 AAAA`n")
+  [IO.File]::WriteAllText("$fake\id.pub", "ssh-ed25519 AAAA me@here`n")
+  function Find-WindowsCommand([string]$Name) { "$fake\$Name.cmd" }
+  $g = Expand-Value (Get-DefaultConfig)
+  $g.ssh_key.path = "$fake\id"
+  $g.repo.url = 'git@github.com:a/b.git'
+  $g.repo.path = "$tmp\clone"
+  $script:Results = @()
+  Add-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'skipped' 'not signed in: skipped'
+  Assert-Equal ($script:Results[-1].Note -like '*gh auth login*') $true `
+    'and says how to sign in'
+  Copy-Repo $g
+  Assert-Equal (Get-LastStatus) 'skipped' 'then the clone over SSH waits too'
+  Assert-Equal (Get-FailedCount) 0 'and nothing counts as failed'
+  [IO.File]::WriteAllText("$fake\signed-in", '')
+  [IO.File]::WriteAllText("$fake\no-scope", '')
+  Add-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'skipped' 'no permission: skipped'
+  Assert-Equal ($script:Results[-1].Note -like '*gh auth refresh*') $true `
+    'and says how to allow it'
+  [IO.File]::Delete("$fake\no-scope")
+  Add-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'changed' 'adds the key'
+  Assert-Equal $script:GitHubKeyMissing $false 'the clone may go on'
+  Add-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'ok' 'a second time changes nothing'
+  Remove-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'changed' 'removes the key'
+  Remove-GitHubKey $g
+  Assert-Equal (Get-LastStatus) 'ok' 'a second time changes nothing'
+  Assert-Equal (Test-Path "$fake\id.pub") $true 'the local key stays'
 
   Write-Host '== sshd_config'
   $in = '#PasswordAuthentication yes', 'PubkeyAuthentication no',
