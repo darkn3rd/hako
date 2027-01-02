@@ -232,6 +232,10 @@ needs a Unix shell, with the tools on its `PATH`:
 Git Bash isn't needed. If you already have it, it works as well, with `make` and
 `jq` installed in Windows.
 
+[`scripts/windows/`](scripts/windows/README.md) has a script that sets up a new
+Windows machine for all of this: Hyper-V, WSL2, VirtualBox, the tools, MSYS2
+and Cygwin.
+
 ### Setting up with mise
 
 Each distro directory has its own `mise.toml` (there is none at the repo

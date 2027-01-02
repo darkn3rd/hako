@@ -1,0 +1,123 @@
+# Example configuration for windows-build-setup.ps1.
+#
+#   cp windows-build-setup.example.yaml windows-build-setup.yaml
+#
+# Everything is optional: what you leave out keeps the default shown in
+# README.md. Lists replace the default list, they don't add to it.
+#
+# {{ home }}, {{ user_name }} and {{ computer_name }} work in every value. In
+# ssh_key, git, github and repo they stand for the account being set up,
+# everywhere else for the account that starts the setup. YAML needs quotes
+# around a value that starts with {{; use single quotes, so that backslashes
+# stay as they are.
+
+# One list per package manager. Only Chocolatey is supported so far.
+packages:
+  choco:
+    - gh
+    - op
+    - vscode
+    - claude
+    - mise
+    - packer
+    - vagrant
+    - gsudo
+    # Optional: a browser other than Edge, and the 1Password desktop app (op
+    # above is only its command line). They help with the sign-in to gh.
+    # - firefox
+    # - brave
+    # - 1password
+
+virtualization:
+  hyperv: true
+  wsl2: true
+  virtualbox: true
+
+# Accounts to create (administrators, no password) and set up. Each one is
+# set up when it next signs in. Leave the list empty to set up the account
+# that runs the script.
+accounts:
+  - builder
+
+posix_env:
+  msys2:
+    enabled: true
+    # The last two are for building boxes: xorriso and qemu-img
+    packages:
+      - make
+      - openssh
+      - perl
+      - jq
+      - git
+      - xorriso
+      - mingw-w64-ucrt-x86_64-qemu-image-util
+    # minimal: only the Windows system directories on PATH
+    # inherit: all of the Windows PATH
+    windows_path: minimal
+    # Windows programs to make available anyway, one by one
+    windows_commands: [vagrant, packer, gh, op, VBoxManage]
+    # Windows directories to add to the end of PATH, if you need a whole one
+    extra_path:
+      - C:\tools\msys64\ucrt64\bin   # qemu-img
+    # Windows environment variables to drop in login shells
+    unset_env: []
+    share:
+      method: junction   # junction, fstab or none
+      paths: [.ssh, repos]
+  cygwin:
+    enabled: true
+    tools:
+      - apt-cyg
+      - cyg-get
+    packages: [make, openssh, perl, jq, git]
+    windows_path: minimal
+    windows_commands: [vagrant, packer, gh, op, VBoxManage]
+    # Cygwin has no xorriso or qemu-img, so it uses those of MSYS2
+    extra_path:
+      - C:\tools\msys64\ucrt64\bin   # qemu-img
+      - C:\tools\msys64\usr\bin      # xorriso
+    unset_env: []
+    share:
+      method: fstab
+      paths: [.ssh, repos]
+  git_bash:
+    enabled: false
+
+# Remote access to this machine
+sshd:
+  enabled: true
+  firewall_profiles: [Domain, Private, Public]
+  # Public keys, or files of public keys (relative to this file). They can
+  # log in as ANY administrator of the machine. Make authorized_keys.txt
+  # yourself, or turn off sshd above.
+  authorized_keys:
+    - authorized_keys.txt
+  # Any sshd_config setting. The firewall opens the port set here, or 22.
+  config:
+    PasswordAuthentication: no
+    PubkeyAuthentication: yes
+
+# The account's own key, shared by Windows, MSYS2 and Cygwin
+ssh_key:
+  enabled: true
+  type: ed25519
+  comment: '{{ user_name }}@{{ computer_name }}'
+  path: '{{ home }}\.ssh\id_ed25519'
+
+git:
+  # Any git setting: user.name is written as name under user
+  config:
+    user:
+      name: Some User
+      email: user@example.com
+
+github:
+  add_ssh_key: true
+  title: '{{ computer_name }}-{{ user_name }}'
+
+repo:
+  url: git@github.com:darkn3rd/hako.git
+  path: '{{ home }}\repos\hako'
+
+restart:
+  delay: 60   # seconds of warning before Windows restarts
