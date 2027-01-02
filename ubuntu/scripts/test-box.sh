@@ -48,6 +48,7 @@ trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$work
 # Vagrantfile it finds walking up from the current directory, so running from
 # the repo can pick up an unrelated one in a parent directory.
 cd "$workdir"
+if [[ $provider == hyperv ]]; then hyperv_allow "$workdir"; hyperv_pick_switch; fi
 
 # A rebuilt box keeps its version number, so drop any cached copy first,
 # for every provider: vagrant-vz also boots libvirt boxes, so a cached

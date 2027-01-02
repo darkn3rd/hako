@@ -2,7 +2,7 @@
 # machine build and test that distro's boxes? Read-only: it reports problems and prints the
 # commands that fix them, for the platform it runs on (macOS on Apple
 # Silicon or Intel, Debian/Ubuntu, Arch, Fedora, and MSYS2 or Cygwin on
-# Windows for the WSL2 box; WSL is recognised too).
+# Windows for the WSL2 and Hyper-V boxes; WSL is recognised too).
 #
 # A distro's scripts/doctor sources its requirements.sh, which sets these,
 # then this file, and calls doctor_main:
@@ -21,6 +21,9 @@
 #               with vagrant-vz and vfkit) or none (the default)
 #   HYPERV      optional (PROVIDERS=hyperv builds a Hyper-V box, amd64 only)
 #               or none (the default)
+#   HYPERV_ON_WINDOWS
+#               yes (that box can be built on Windows too) or no (the default:
+#               Windows only tests it)
 #   WSL2        optional (PROVIDERS=wsl2 builds a WSL2 box) or none (the default)
 #
 # PROVIDERS from the environment overrides what is checked, as it does for
@@ -188,7 +191,21 @@ windows_state() {
   ' </dev/null 2>/dev/null | tr -d '\r'
 }
 
-# check_windows_features wsl2|hyperv: is what that box needs turned on?
+# Does the distro build on Linux on amd64, and so in WSL2?
+builds_in_wsl2() { case " $SUPPORTED " in *" linux/amd64 "*) ;; *) return 1 ;; esac; }
+
+# Does this edition of Windows have Hyper-V, on or off? Yes if Windows won't say.
+windows_has_hyperv() {
+  local state
+  state=$(windows_state)
+  case $state in *hypervisor=*) ;; *) return 0 ;; esac
+  printf '%s\n' "$state" | grep '^Microsoft-Hyper-V=' >/dev/null
+}
+
+# check_windows_features wsl2|hyperv: is what that box needs turned on? For
+# hyperv it sets HYPERV_STATE: none (this edition of Windows doesn't have it),
+# off, denied (on, but not usable from this shell), on or unknown.
+HYPERV_STATE=unknown
 check_windows_features() {
   local state restart="then restart Windows"
   section "Windows features"
@@ -205,23 +222,32 @@ check_windows_features() {
       fix "wsl --install --no-distribution   # in an elevated PowerShell, $restart"
     fi
   elif has Microsoft-Hyper-V=1; then
+    HYPERV_STATE=on
     ok "Hyper-V is on"
     if has Microsoft-Hyper-V-Management-PowerShell=1; then ok "Hyper-V's PowerShell module (Vagrant needs it)"
     else
+      HYPERV_STATE=denied
       fail "Hyper-V's PowerShell module is off (Vagrant needs it)"
       fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V-Management-PowerShell   # in an elevated PowerShell"
     fi
     if has hyperv_user=True; then ok "this shell may manage Hyper-V"
     else
+      HYPERV_STATE=denied
       fail "this shell may not manage Hyper-V"
       fix "use an elevated shell, or join the Hyper-V Administrators group and sign in again"
     fi
   elif printf '%s\n' "$state" | grep '^Microsoft-Hyper-V=' >/dev/null; then
+    HYPERV_STATE=off
     fail "Hyper-V is off"
     if has server=True; then fix "Install-WindowsFeature Hyper-V -IncludeManagementTools   # in an elevated PowerShell, $restart"
     else fix "Enable-WindowsOptionalFeature -Online -All -FeatureName Microsoft-Hyper-V   # in an elevated PowerShell, $restart"; fi
   else
+    HYPERV_STATE=none
     fail "this edition of Windows doesn't have Hyper-V (Home doesn't; Pro, Enterprise, Education and Server do)"
+    if builds_in_wsl2; then fix "to build the Hyper-V box here: make build PROVIDERS=hyperv in WSL2 on Windows 11, with nested virtualization (/dev/kvm); scripts/doctor there says what it needs"
+    else fix "to build the Hyper-V box: on macOS on amd64 (an Intel Mac)"; fi
+    fix "to test it: Windows Pro or Server, on this machine or another"
+    return
   fi
   if has hypervisor=True; then ok "the Windows hypervisor is running"
   else
@@ -230,9 +256,23 @@ check_windows_features() {
   fi
 }
 
+# Is a program installed in Windows, also when this shell leaves out the Windows
+# PATH (as MSYS2 does)? where.exe would search only the PATH it gets from here.
+in_windows_path() {
+  powershell.exe -NoProfile -NonInteractive -Command "
+    \$env:Path = ('Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', \$_) }) -join ';'
+    exit [int](-not (Get-Command '$1' -CommandType Application -ErrorAction SilentlyContinue))
+  " </dev/null >/dev/null 2>&1
+}
+
 # The package that has a command, in MSYS2 and Cygwin.
 windows_package() {
-  case $1 in shasum) echo perl ;; ssh) echo openssh ;; *) echo "$1" ;; esac
+  case $PKG:$1 in
+    *:shasum) echo perl ;;
+    *:ssh) echo openssh ;;
+    msys2:qemu-img) echo mingw-w64-ucrt-x86_64-qemu-image-util ;;
+    *) echo "$1" ;;
+  esac
 }
 
 # Tools the distro's mise.toml installs (mise install).
@@ -242,6 +282,10 @@ MISE_TOOLS="packer jq gh"
 install_hint() {
   # The tools in mise.toml are Windows programs there; make needs the shell's.
   case "$PKG:$1" in
+    msys2:packer|msys2:vagrant|cygwin:packer|cygwin:vagrant) echo "choco install $1   # in an elevated PowerShell"; return ;;
+    cygwin:qemu-img|cygwin:xorriso)
+      # Cygwin has no qemu-img, and MSYS2's xorriso works from it.
+      echo "install MSYS2 and $1 in it (pacman -S $(PKG=msys2; windows_package "$1")), then add its ucrt64/bin and usr/bin to the end of Cygwin's PATH"; return ;;
     msys2:gh|cygwin:gh) echo "choco install gh   # in an elevated PowerShell; or winget install GitHub.cli"; return ;;
     msys2:*)  echo "pacman -S --needed $(windows_package "$1")"; return ;;
     cygwin:*)
@@ -328,18 +372,25 @@ install_hint() {
 }
 
 check_platform() {
+  local hyperv_builds=no
   section "Platform"
   ok "$PLATFORM"
   case $HOST_OS in
     windows)
+      if [ "${HYPERV:-none}" = none ]; then :
+      elif ! windows_has_hyperv; then hyperv_builds=never
+      else hyperv_builds=${HYPERV_ON_WINDOWS:-no}; fi
       if [ "${WSL2:-none}" != none ]; then
-        fail "on Windows, only the WSL2 box of $BOX can be built (PROVIDERS=wsl2, the default here)"
+        fail "on Windows, only the WSL2 box of $BOX (PROVIDERS=wsl2, the default here)$( [ $hyperv_builds = yes ] && echo " and the Hyper-V box (PROVIDERS=hyperv)" ) can be built"
       else
         fail "$BOX can't be built on Windows: its builds use HVF on macOS or KVM on Linux"
       fi
-      fix "for the other boxes: build on macOS or Linux, or in WSL2 on Windows 11 with nested virtualization (/dev/kvm)"
-      if [ "${HYPERV:-none}" != none ]; then
-        note "the Hyper-V box can be tested here: PROVIDERS=hyperv mise run doctor"
+      if builds_in_wsl2; then fix "for the other boxes: build on macOS or Linux, or in WSL2 on Windows 11 with nested virtualization (/dev/kvm)"
+      else fix "build it on a supported host: $SUPPORTED"; fi
+      if [ $hyperv_builds = never ]; then
+        note "this edition of Windows doesn't have Hyper-V, so the Hyper-V box can't be tested here$(builds_in_wsl2 && echo ", only built in WSL2")"
+      elif [ "${HYPERV:-none}" != none ]; then
+        note "the Hyper-V box can be $( [ $hyperv_builds = yes ] && echo "built and " )tested here if Hyper-V is on: PROVIDERS=hyperv mise run doctor"
       fi
       return 1 ;;
     other)
@@ -661,22 +712,68 @@ check_kvm_for_virtualbox() {
   esac
 }
 
-# Hyper-V boxes are made from the libvirt image on macOS or Linux, but only
-# Windows can test them: make test PROVIDERS=hyperv.
-check_hyperv_test() {
-  local c
+# PROVIDERS=hyperv on Windows, the only place to test a Hyper-V box. It is
+# made from the libvirt image on macOS or Linux, or for a distro with
+# HYPERV_ON_WINDOWS=yes on Hyper-V itself.
+check_hyperv_windows() {
+  local c tools="make jq vagrant" key
   section "Hyper-V"
   ok "$PLATFORM"
   if [ "${HYPERV:-none}" = none ]; then fail "$BOX has no Hyper-V box"; return; fi
-  warn "the Hyper-V box can't be built on Windows yet, only tested"
-  note "build it on macOS or Linux (amd64), copy it into boxes/, then make test PROVIDERS=hyperv"
-  for c in make jq vagrant; do
-    if have "$c"; then ok "$c"; else
+  if [ "$HOST_ARCH" != amd64 ]; then fail "the hyperv box is amd64 only, and boxes are never emulated"; return; fi
+  # First, because without Hyper-V nothing below is of use. (The build in WSL2
+  # is the Linux one, which doctor checks when it runs there.)
+  check_windows_features hyperv
+  [ "$HYPERV_STATE" != none ] || return
+  section "Tools"
+  if [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; then
+    tools="$HYPERV_BUILD_TOOLS vagrant"
+  else
+    warn "the Hyper-V box can't be built on Windows yet, only tested"
+    note "build it on macOS or Linux (amd64), copy it into boxes/, then make test PROVIDERS=hyperv"
+  fi
+  for c in $tools; do
+    if have "$c"; then ok "$c"
+    elif [ "$c" = xorriso ] && have mkisofs; then ok "mkisofs"
+    else
       fail "$c not found"
-      if [ "$c" = vagrant ]; then fix "choco install vagrant   # in an elevated PowerShell"; else fix "$(install_hint "$c")"; fi
+      if [ "$c" = qemu-img ] && [ -x /ucrt64/bin/qemu-img ]; then
+        fix "use MSYS2's UCRT64 shell, or add /ucrt64/bin to the PATH: qemu-img is there"
+      elif [ "$PKG" = msys2 ] && [ "$c" = packer -o "$c" = vagrant ] && in_windows_path "$c"; then
+        fix "set MSYS2_PATH_TYPE=inherit in Windows and open a new shell: $c is installed, but MSYS2 leaves out the Windows PATH"
+      else
+        fix "$(install_hint "$c")"
+      fi
     fi
   done
-  check_windows_features hyperv
+  if [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; then
+    # Vagrant and Packer are Windows programs: their home is not the shell's.
+    key=$(cygpath -u "${VAGRANT_HOME:-$USERPROFILE/.vagrant.d}")/insecure_private_keys/vagrant.key.ed25519
+    if [ -f "$key" ]; then ok "Vagrant insecure key (the build logs in with it)"
+    else
+      fail "missing $key (the build logs in with it)"
+      fix "vagrant box list   # any vagrant command copies Vagrant's insecure keys into .vagrant.d"
+    fi
+  fi
+  # Hyper-V can't list its switches when it is off or this shell may not use it.
+  case ${HYPERV_ON_WINDOWS:-no}:$HYPERV_STATE in yes:on|yes:unknown) check_hyperv_network ;; esac
+}
+
+# What make build PROVIDERS=hyperv uses on Windows (preflight in the Makefile).
+HYPERV_BUILD_TOOLS="make packer qemu-img xorriso jq curl shasum"
+
+# The switch and address the build would use now.
+check_hyperv_network() {
+  local out
+  section "Hyper-V network (make build)"
+  if out=$(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+      -File ../scripts/hyperv-network.ps1 2>&1 </dev/null); then
+    ok "build VM's switch and address: $(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/.*"\(switch_name\|address\)": *"\(.*\)".*/\2/p' | paste -sd, - | sed 's/,/, /')"
+    note "make test needs DHCP on its switch; HYPERV_SWITCH names one for both"
+  else
+    fail "$(printf '%s\n' "$out" | tr -d '\r' | head -1)"
+    fix "set HYPERV_SWITCH, and HYPERV_ADDRESS for an external switch (see \"Hyper-V\" in README.md)"
+  fi
 }
 
 check_publish() {
@@ -705,18 +802,51 @@ check_disk() {
   fi
 }
 
+# Does the distro have a box for every name in PROVIDERS? make checks this too.
+check_providers() {
+  local p boxes=libvirt bad=0
+  [ "${VIRTUALBOX:-none}" = none ] || boxes="$boxes virtualbox"
+  [ "${HYPERV:-none}" = none ] || boxes="$boxes hyperv"
+  [ "${WSL2:-none}" = none ] || boxes="$boxes wsl2"
+  for p in ${PROVIDERS:-}; do
+    case " $boxes " in *" $p "*) continue ;; esac
+    if [ "$p" = vz ] && [ "${VZ:-none}" != none ]; then
+      [ "$HOST_OS" != macos ] || continue
+      [ $bad = 1 ] || section "Providers"
+      fail "the vz box (VARIANT=docker) is built and tested on macOS only"
+    else
+      [ $bad = 1 ] || section "Providers"
+      fail "$BOX has no $p box"
+      fix "name one or more of these in PROVIDERS: $boxes"
+    fi
+    bad=1
+  done
+  return $bad
+}
+
+doctor_summary() {
+  if [ ${#FIXES[@]} -gt 0 ]; then
+    printf '%s=== %s ===%s\n' "$HEADING" "To fix" "$RESET"
+    printf '  %s\n' "${FIXES[@]}" | awk '!seen[$0]++'
+    echo ""
+  fi
+  echo "$ERRORS error(s), $WARNINGS warning(s)"
+  [ "$ERRORS" -eq 0 ]
+}
+
 doctor_main() {
   printf 'Checking this machine for building and testing %s (%s/)\n' "$BOX" "$DISTRO"
   detect_platform
   default_providers
+  if ! check_providers; then echo ""; doctor_summary; return; fi
   if [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
     check_wsl2 make jq curl shasum
     [ "$HOST_OS" != windows ] || check_windows_features wsl2
     check_publish
     check_disk
   elif [ "$HOST_OS" = windows ] && [ "$(echo ${PROVIDERS:-})" = hyperv ]; then
-    check_hyperv_test
-    check_disk
+    check_hyperv_windows
+    [ "$HYPERV_STATE" = none ] || check_disk
   elif check_platform; then
     check_virtualization
     check_build_tools
@@ -732,16 +862,11 @@ doctor_main() {
   fi
   echo ""
   # mise run deps installs everything the platform hints below name.
-  # On Windows it does so for the WSL2 box only.
-  if [ "$ERRORS" -gt 0 ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ] &&
-    { [ "$HOST_OS" != windows ] || [ "$(echo ${PROVIDERS:-})" = wsl2 ]; }; then
+  # On Windows it does so for the boxes that are built there.
+  if [ "$ERRORS" -gt 0 ] && [ "$HYPERV_STATE" != none ] && have mise && [ -f mise.toml ] && [ -x scripts/install-deps ] &&
+    { [ "$HOST_OS" != windows ] || [ "$(echo ${PROVIDERS:-})" = wsl2 ] ||
+      { [ "$(echo ${PROVIDERS:-})" = hyperv ] && [ "${HYPERV_ON_WINDOWS:-no}" = yes ]; }; }; then
     FIXES=("mise run deps   # installs what is missing below, for this platform" ${FIXES[@]+"${FIXES[@]}"})
   fi
-  if [ ${#FIXES[@]} -gt 0 ]; then
-    printf '%s=== %s ===%s\n' "$HEADING" "To fix" "$RESET"
-    printf '  %s\n' "${FIXES[@]}" | awk '!seen[$0]++'
-    echo ""
-  fi
-  echo "$ERRORS error(s), $WARNINGS warning(s)"
-  [ "$ERRORS" -eq 0 ]
+  doctor_summary
 }

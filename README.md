@@ -192,8 +192,10 @@ box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 
 ### Building on Windows
 
-Of the boxes, only the [WSL2 one](#wsl2) is built on Windows itself, so there it
-is the default for `gentoo/`. In an MSYS2 or Cygwin shell, `mise run deps`
+Two boxes can be built on Windows itself: the [WSL2 one](#wsl2), which is the
+default there for `gentoo/`, and Gentoo's [Hyper-V one](#building-it-on-windows)
+(`PROVIDERS=hyperv`, which needs Hyper-V, so not Windows Home, and a few more
+tools). In an MSYS2 or Cygwin shell, `mise run deps`
 installs what is missing and `mise run doctor` checks the machine, including the
 Windows features that WSL2 needs (see [below](#setting-up-with-mise)). `make`
 needs a Unix shell, with the tools on its `PATH`:
@@ -263,6 +265,9 @@ package manager:
 - **Vagrant on Linux:** on Debian/Ubuntu and Fedora it comes from
   HashiCorp's repository, since distro packages are older than 2.4. On Arch
   it comes from the AUR through `paru` or `yay`, if one is installed.
+- **Windows, for the Hyper-V box** (`PROVIDERS=hyperv mise run deps`, Gentoo):
+  the same, plus `xorriso` and `qemu-img` in MSYS2. It only says how to install
+  Packer and Vagrant for Windows.
 - **Windows, for the WSL2 box:** `pacman` in MSYS2, or `apt-cyg` in Cygwin,
   installs `make`, `jq`, `curl`, Perl and OpenSSH. It only says how to turn on
   Windows features or add a WSL distro, and does nothing more.
@@ -313,10 +318,13 @@ fail it.
 
 On Windows, `doctor` checks for the WSL2 box where the distro has one: the
 tools, the WSL distro to build in, and that Virtual Machine Platform is on.
-`PROVIDERS=hyperv mise run doctor` checks what testing a Hyper-V box needs: that
-Hyper-V and its PowerShell module are on, and that you may manage it. Windows
-Home doesn't have Hyper-V. The other boxes can be built in WSL2 with nested
-virtualization, which counts as a Linux host.
+`PROVIDERS=hyperv mise run doctor` checks what testing a Hyper-V box needs, and
+for Gentoo also what building it needs: the tools, that Hyper-V and its
+PowerShell module are on, that you may manage it, and which switch and address
+the build would use. Windows Home doesn't have Hyper-V, so there it says so and
+stops: the box can't be tested there, but it can be built in WSL2. So can the
+other boxes: WSL2 with nested virtualization counts as a Linux host. (Not
+Ubuntu's, which are built on macOS only so far.)
 
 Both scripts work without mise too (`scripts/doctor`,
 `scripts/install-deps`). What a distro needs is in its
@@ -486,8 +494,9 @@ make build PROVIDERS=hyperv      # amd64 hosts only; also builds the libvirt ima
 ```
 
 Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo have a Hyper-V box (amd64
-only). It isn't in the default `PROVIDERS`: name it. No Windows machine is
-needed to build it, because Packer's Hyper-V builders aren't used: like the
+only). It isn't in the default `PROVIDERS`: name it. Gentoo's can also be
+[built on Windows](#building-it-on-windows). On macOS and Linux no Windows
+machine is needed, because Packer's Hyper-V builders aren't used: like the
 VirtualBox box, it is made from the finished libvirt image, which stays as it
 is. It must be the image in the libvirt box of the same `VERSION` (today,
 unless you pass one), or the build stops: an image is never packaged under
@@ -525,6 +534,53 @@ dynamic), and Secure Boot is off, because Gentoo's boot loader and kernel
 aren't signed. For the other four you can try it with Microsoft's certificate
 for Linux, with the VM stopped (not tested):
 `Set-VMFirmware <vm> -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority`.
+
+#### Building it on Windows
+
+Gentoo's Hyper-V box can be built and tested on one Windows machine with
+Hyper-V, in an elevated shell (or as a member of Hyper-V Administrators):
+
+```bash
+make build test PROVIDERS=hyperv HYPERV_SWITCH="Default Switch"
+```
+
+There is no libvirt image to start from, so Packer boots the cloud image on
+Hyper-V (`packer/hyperv-iso/`) and runs the scripts of both builds in it. The
+result is the same kind of box, in `boxes/`.
+
+- **Tools.** Packer and Vagrant for Windows (`choco install packer vagrant`),
+  and in MSYS2:
+  `pacman -S make jq perl xorriso mingw-w64-ucrt-x86_64-qemu-image-util`. Use
+  its **UCRT64** shell, where `qemu-img` is on the `PATH`, with
+  `MSYS2_PATH_TYPE=inherit` set in Windows so that it finds Packer and Vagrant.
+  From PowerShell:
+
+  ```powershell
+  & "C:\msys64\msys2_shell.cmd" -defterm -no-start -here -ucrt64 -use-full-path -c "make build test PROVIDERS=hyperv"
+  ```
+
+  Cygwin works too, but has no `qemu-img` or `xorriso` of its own. Install
+  those two in MSYS2 and add its directories to the **end** of Cygwin's `PATH`
+  (`C:\tools\msys64` when Chocolatey installed it):
+
+  ```bash
+  PATH="$PATH:/cygdrive/c/msys64/ucrt64/bin:/cygdrive/c/msys64/usr/bin"
+  ```
+- **The build VM's address.** Packer normally asks Hyper-V for it, which gets it
+  from the KVP daemon in the VM, and the cloud image has none yet. So the VM gets
+  a fixed address through its cloud-init seed. `../scripts/hyperv-network.ps1`
+  picks a free one on the switch's network, with Windows as the gateway, on
+  every build, since the network of "Default Switch" can change.
+- **`HYPERV_SWITCH`** names the switch. Without it the build takes the only
+  switch there is, or "Default Switch". An internal switch you made yourself
+  needs NAT (`New-NetNat`), because the build downloads packages.
+- **`HYPERV_ADDRESS`** sets the address. On an external switch it is required:
+  the VM is then on your own network, so use an address that is free there.
+- `make test` doesn't use that address. It needs DHCP on the switch, like any
+  VM made from the box.
+- Tested on Windows Server 2025 with an internal switch and NAT. "Default
+  Switch" (Windows 10 and 11) and external switches haven't been tried. WSL's
+  own switch doesn't work: Windows couldn't reach a VM on it.
 
 #### Using it
 
@@ -691,10 +747,11 @@ Vagrant: `scripts/test-wsl2.sh` calls `wsl.exe` itself. It imports
 the box as a distro named `hako-test-gentoo-<number>`, checks it and removes
 it, and leaves other distros alone.
 
-The Hyper-V box can only be tested on Windows. Copy it into the distro's
-`boxes/` there, and run `make test` from an elevated MSYS2 or Git Bash shell
+The Hyper-V box can only be tested on Windows. If it was built elsewhere, copy
+it into the distro's `boxes/` there, and run `make test` from an elevated MSYS2 or Cygwin shell
 with `make`, `jq`, `shasum` and Vagrant on its `PATH`. `HYPERV_SWITCH` names
-the virtual switch when there is more than one:
+the virtual switch, which needs DHCP. Without it the test takes the only switch
+there is, or "Default Switch", as the build on Windows does:
 
 ```bash
 make test PROVIDERS=hyperv VERSION=2026.12.26 HYPERV_SWITCH="Default Switch"
@@ -1452,8 +1509,9 @@ scripts/               shared by every distro: fetch-source.sh (downloads and
                        scripts/install-deps), vbox-guest-additions.sh
                        (VirtualBox boxes built from the ISO), and the
                        Hyper-V box's
-                       hyperv-guest.sh, make-hyperv-box.sh and
-                       hyperv-test-lib.sh, and the WSL2 box's
+                       hyperv-guest.sh, make-hyperv-box.sh,
+                       hyperv-test-lib.sh, and for building it on Windows
+                       hyperv-disk.sh and hyperv-network.ps1, and the WSL2 box's
                        wsl2-rootfs.sh and make-wsl2-box.sh; and
                        require-sh.mk, included by every Makefile
 third_party/moby/      Moby's check-config.sh, run by every test script
@@ -1462,7 +1520,8 @@ Inside each distro directory:
   Makefile             build / test / publish
   mise.toml            tools (packer, jq, gh) and tasks: deps, doctor, and
                        build/test/publish calling make
-  packer/              Packer templates (qemu + virtualbox-ovf sources; hyperv.pkr.hcl)
+  packer/              Packer templates (qemu + virtualbox-ovf sources; hyperv.pkr.hcl);
+                       Gentoo's hyperv-iso/ builds the Hyper-V box on Windows
   cloud-init/          NoCloud seed used only during the libvirt build
   files/               network, cloud-init and systemd files put in the box
   scripts/             provisioning, OVF, test helpers; doctor, install-deps
@@ -1494,6 +1553,7 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    [Hyper-V](#hyper-v)), and each box passed `make test PROVIDERS=hyperv` on
    Windows Server 2025. Gentoo's is published; the other four are left. The
    other distros, and Hyper-V on Windows on ARM (arm64), are later options.
+   Only Gentoo's can be built on Windows so far.
 
 4. **Optional: register `hako/ubuntu-26.04` on the HCP Vagrant Registry**
    (free for public boxes), with provider URLs pointing at the GitHub

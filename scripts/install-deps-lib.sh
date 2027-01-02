@@ -13,7 +13,8 @@
 #
 # Supported: macOS with Homebrew; Debian/Ubuntu (apt), Arch (pacman) and
 # Fedora (dnf), with sudo; MSYS2 (pacman) and Cygwin (apt-cyg or Chocolatey) on
-# Windows, for the WSL2 box. Other platforms get the doctor's advice instead.
+# Windows, for the WSL2 box, and with PROVIDERS=hyperv for the Hyper-V box
+# where it is built there. Other platforms get the doctor's advice instead.
 # VirtualBox on Linux: Debian/Ubuntu on amd64 only, from Oracle's repository.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/doctor-lib.sh"
@@ -224,7 +225,7 @@ deps_kvm_for_virtualbox() {
   fi
 }
 
-# Windows builds only the WSL2 box, which needs neither QEMU nor Vagrant: the
+# Windows builds the WSL2 box, which needs neither QEMU nor Vagrant: the
 # shell's own make, jq, curl, shasum and ssh, and a WSL distro to build in.
 # mise's jq doesn't count, because make doesn't find it outside mise.
 deps_windows() {
@@ -266,6 +267,34 @@ deps_windows() {
   fi
 }
 
+# The Hyper-V box: the shell's packages, and Packer and Vagrant for Windows
+# through Chocolatey, which needs an elevated shell, so those are only named.
+deps_windows_hyperv() {
+  local c pkgs="" t=/usr/bin
+  section "Packages ($PKG)"
+  if [ "$PKG" = msys2 ]; then
+    for c in make jq curl shasum xorriso; do
+      [ -x "$t/$c" ] || [ -x "$t/core_perl/$c" ] || pkgs="$pkgs $(windows_package "$c")"
+    done
+    [ -x /ucrt64/bin/qemu-img ] || have qemu-img || pkgs="$pkgs $(windows_package qemu-img)"
+    # shellcheck disable=SC2086  # a list of packages
+    if [ -z "$pkgs" ]; then ok "make, jq, curl, shasum, xorriso and qemu-img already installed"
+    else run pacman -S --needed --noconfirm $pkgs || fail "pacman could not install$pkgs"; fi
+  else
+    for c in make jq curl shasum xorriso qemu-img; do
+      if have "$c"; then ok "$c already installed"
+      else fail "$c not installed"; later "$(install_hint "$c")"; fi
+    done
+  fi
+  section "Packer and Vagrant"
+  for c in packer vagrant; do
+    if have "$c" || in_windows_path "$c"; then ok "$c already installed"
+    else warn "$c not installed"; later "$(install_hint "$c")"; fi
+  done
+  check_windows_features hyperv
+  NOTES+=(${FIXES[@]+"${FIXES[@]}"})
+}
+
 deps_vagrant() {
   local plugin
   section "Vagrant"
@@ -305,6 +334,11 @@ install_deps_main() {
   default_providers
   if [ "$HOST_OS" = windows ] && [ "${WSL2:-none}" != none ] && [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
     deps_windows
+    deps_summary
+    return
+  fi
+  if [ "$HOST_OS" = windows ] && [ "${HYPERV_ON_WINDOWS:-no}" = yes ] && [ "$(echo ${PROVIDERS:-})" = hyperv ]; then
+    deps_windows_hyperv
     deps_summary
     return
   fi
