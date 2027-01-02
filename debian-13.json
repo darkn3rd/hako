@@ -5,6 +5,14 @@
       "version": "2026.12.09",
       "providers": [
         {
+          "name": "hyperv",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/debian-13-v2026.12.09/debian-13-2026.12.09-hyperv-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "f59e354881aaa6c537b82049b9801eecf2dc04b16b67122504a84f04bfb547b5"
+        },
+        {
           "name": "libvirt",
           "architecture": "amd64",
           "default_architecture": true,
