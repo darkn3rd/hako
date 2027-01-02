@@ -5,6 +5,14 @@
       "version": "2026.12.09",
       "providers": [
         {
+          "name": "hyperv",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/rockylinux-10-v2026.12.09/rockylinux-10-2026.12.09-hyperv-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "4cb7bebfad6bbff8fbac3587e7c0a4ff82fc86f6c0d6e5d256733976e9281544"
+        },
+        {
           "name": "libvirt",
           "architecture": "amd64",
           "default_architecture": true,

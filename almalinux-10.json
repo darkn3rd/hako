@@ -5,6 +5,14 @@
       "version": "2026.12.09",
       "providers": [
         {
+          "name": "hyperv",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/darkn3rd/hako/releases/download/almalinux-10-v2026.12.09/almalinux-10-2026.12.09-hyperv-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "3d29405d4ad01609b41d1d9399e600c39284fe50d71f5cf9fdfe19163e17d9c9"
+        },
+        {
           "name": "libvirt",
           "architecture": "amd64",
           "default_architecture": true,

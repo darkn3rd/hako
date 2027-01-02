@@ -10,9 +10,9 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
 | `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64), `wsl2` (amd64) |
-| `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
-| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
-| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64) |
+| `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64) |
+| `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64) |
 | `hako/ubuntu-26.04-docker` | arm64, amd64 (Intel x86) | `vz` (vagrant-vz): `hako/ubuntu-26.04` with Docker, see [Ubuntu with Docker](#ubuntu-with-docker-vz) |
 | `hako/fedora-45`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/alpine-3.24`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
@@ -122,7 +122,7 @@ config.vm.box_url = "file:///path/to/hako/boxes/ubuntu-26.04.local.json"
 
 If Windows runs Hyper-V, use the `hyperv` box where there is one
 ([Hyper-V](#hyper-v): Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo;
-until it is published, build it). VirtualBox works there too, but it has to
+Ubuntu's isn't published yet, so build it). VirtualBox works there too, but it has to
 run on top of Hyper-V, and some boots stall before SSH comes up.
 
 On Windows Server 2025 (VirtualBox 7.2.24, a 4-CPU Intel NUC), 8 of 100 boots
@@ -1567,10 +1567,10 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
    Never emulate: each architecture is built on a host of its own.
 2. **A `qemu` catalog entry** pointing at the same libvirt box file, as bento
    does, so vagrant-qemu users get a direct provider match.
-3. **Hyper-V (amd64): publish the boxes.** The build exists for
+3. **Hyper-V (amd64): publish Ubuntu's box.** The build exists for
    Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (see
    [Hyper-V](#hyper-v)), and each box passed `make test PROVIDERS=hyperv` on
-   Windows Server 2025. Gentoo's is published; the other four are left. The
+   Windows Server 2025. All but Ubuntu's are published. The
    other distros, and Hyper-V on Windows on ARM (arm64), are later options.
    Only Gentoo's can be built on Windows so far.
 
