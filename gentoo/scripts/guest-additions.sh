@@ -15,8 +15,8 @@
 # the binhost.
 #
 # The modules package has USE=dist-kernel, so Portage rebuilds the modules
-# after every gentoo-kernel-bin update. The keyword and USE files below stay
-# in the box so that updates inside a VM keep working.
+# after every gentoo-kernel-bin update. The keyword and USE files and the
+# patch below stay in the box so that updates inside a VM keep working.
 set -euxo pipefail
 
 old_kernel=$(uname -r)
@@ -46,6 +46,14 @@ cat > /etc/portage/package.use/hako-virtualbox <<'EOF'
 app-emulation/virtualbox-guest-modules dist-kernel
 EOF
 
+# vboxguest releases an RCU lock it never took, which hangs some boots (see
+# the patch). Portage applies patches in this directory to every build of the
+# package, and stops if one no longer applies: when a VirtualBox release has
+# the fix, delete the patch.
+install -d -m 0755 /etc/portage/patches/app-emulation/virtualbox-guest-modules
+install -m 0644 /tmp/hako/vboxguest-rcu-unlock.patch \
+  /etc/portage/patches/app-emulation/virtualbox-guest-modules/
+
 # Swap the kernel: install the prebuilt one (installkernel writes its
 # kernel and initramfs to /boot), then remove the image's own.
 emerge --quiet sys-kernel/gentoo-kernel-bin
@@ -61,6 +69,18 @@ echo "box kernel: $kernel"
 
 MAKEOPTS="-j$(nproc)" emerge --quiet app-emulation/virtualbox-guest-additions
 modinfo -k "$kernel" vboxguest vboxsf
+# The patched driver has no RCU unlock left in it.
+ko=$(modinfo -k "$kernel" -n vboxguest)
+test -f "$ko"
+# grep sees no symbols in a compressed module, so unpack it first.
+case $ko in *.xz) unpack="xz -dc" ;; *.zst) unpack="zstd -dc" ;; *.gz) unpack="gzip -dc" ;; *) unpack="cat" ;; esac
+plain=$(mktemp)
+$unpack "$ko" > "$plain"
+if grep -q __rcu_read_unlock "$plain"; then
+  echo "$ko still releases an RCU lock it never took" >&2
+  exit 1
+fi
+rm -f "$plain"
 command -v mount.vboxsf VBoxControl
 
 # VBoxService (time sync, guest properties). The unit only starts when

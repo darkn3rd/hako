@@ -143,6 +143,13 @@ vagrant ssh -c 'set -e
 if [[ $provider == virtualbox ]]; then
   if [[ $vbox_sync == virtualbox ]]; then
     vagrant ssh -c 'set -e; mount -t vboxsf; test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
+    # VirtualBox's own driver hangs some boots (see guest-additions.sh).
+    vagrant ssh -c 'set -e
+      ko=$(modinfo -n vboxguest)
+      case $ko in
+        */kernel/drivers/virt/vboxguest/*) echo "vboxguest from the kernel: ok" ;;
+        *) echo "FAIL: vboxguest is not the kernel driver: $ko" >&2; exit 1 ;;
+      esac'
   else
     vagrant ssh -c 'set -e; test -f /vagrant/Vagrantfile && echo "rsync shared folder: ok"'
   fi

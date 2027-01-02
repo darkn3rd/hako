@@ -6,6 +6,8 @@
 #
 # Catalogs (*.json) stay at the repo root, where GitHub Pages serves them.
 
+include scripts/require-sh.mk
+
 DISTROS := ubuntu archlinux gentoo rockylinux almalinux debian fedora alpine freebsd nixos endeavouros
 
 .PHONY: $(DISTROS) clean

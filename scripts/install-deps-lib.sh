@@ -12,7 +12,9 @@
 #   --virtualbox    also install VirtualBox where it is optional (Linux)
 #
 # Supported: macOS with Homebrew; Debian/Ubuntu (apt), Arch (pacman) and
-# Fedora (dnf), with sudo. Other platforms get the doctor's advice instead.
+# Fedora (dnf), with sudo; MSYS2 (pacman) and Cygwin (apt-cyg or Chocolatey) on
+# Windows, for the WSL2 box, and with PROVIDERS=hyperv for the Hyper-V box
+# where it is built there. Other platforms get the doctor's advice instead.
 # VirtualBox on Linux: Debian/Ubuntu on amd64 only, from Oracle's repository.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/doctor-lib.sh"
@@ -223,6 +225,76 @@ deps_kvm_for_virtualbox() {
   fi
 }
 
+# Windows builds the WSL2 box, which needs neither QEMU nor Vagrant: the
+# shell's own make, jq, curl, shasum and ssh, and a WSL distro to build in.
+# mise's jq doesn't count, because make doesn't find it outside mise.
+deps_windows() {
+  local t pkgs=""
+  section "Packages ($PKG)"
+  for t in make jq curl shasum ssh; do
+    [ -x "/usr/bin/$t" ] || [ -x "/usr/bin/core_perl/$t" ] || pkgs="$pkgs $(windows_package "$t")"
+  done
+  if [ -z "$pkgs" ]; then ok "make, jq, curl, shasum and ssh already installed"
+  else
+    # shellcheck disable=SC2086  # a list of packages
+    case $PKG in
+      msys2) run pacman -S --needed --noconfirm $pkgs || fail "pacman could not install$pkgs" ;;
+      cygwin)
+        if have apt-cyg; then run apt-cyg install $pkgs || fail "apt-cyg could not install$pkgs"
+        else
+          fail "not installed:$pkgs"
+          later "in an elevated PowerShell: choco install -y --source=cygwin$pkgs"
+        fi ;;
+      *)
+        fail "not installed:$pkgs"
+        later "use an MSYS2 or Cygwin shell, where this script can install them" ;;
+    esac
+    # Cygwin's setup skips a package it doesn't know without an error.
+    if [ "$DRY_RUN" = 0 ] && [ "$ERRORS" = 0 ]; then
+      for t in make jq curl shasum ssh; do have "$t" || fail "$t is still not installed"; done
+    fi
+  fi
+
+  # Turning features on needs an elevated shell and a restart: only say so.
+  check_windows_features wsl2
+  NOTES+=(${FIXES[@]+"${FIXES[@]}"})
+
+  section "WSL"
+  if wsl_build_distro_ok; then ok "WSL distro to build in: ${WSL_BUILD_DISTRO:-the default one}"
+  else
+    warn "${WSL_BUILD_DISTRO:-the default WSL distro} can't run the build, or there is none"
+    later "in PowerShell: wsl --install -d Ubuntu   # then WSL_BUILD_DISTRO=Ubuntu make build"
+  fi
+}
+
+# The Hyper-V box: the shell's packages, and Packer and Vagrant for Windows
+# through Chocolatey, which needs an elevated shell, so those are only named.
+deps_windows_hyperv() {
+  local c pkgs="" t=/usr/bin
+  section "Packages ($PKG)"
+  if [ "$PKG" = msys2 ]; then
+    for c in make jq curl shasum xorriso; do
+      [ -x "$t/$c" ] || [ -x "$t/core_perl/$c" ] || pkgs="$pkgs $(windows_package "$c")"
+    done
+    [ -x /ucrt64/bin/qemu-img ] || have qemu-img || pkgs="$pkgs $(windows_package qemu-img)"
+    # shellcheck disable=SC2086  # a list of packages
+    if [ -z "$pkgs" ]; then ok "make, jq, curl, shasum, xorriso and qemu-img already installed"
+    else run pacman -S --needed --noconfirm $pkgs || fail "pacman could not install$pkgs"; fi
+  else
+    for c in make jq curl shasum xorriso qemu-img; do
+      if have "$c"; then ok "$c already installed"
+      else fail "$c not installed"; later "$(install_hint "$c")"; fi
+    done
+  fi
+  section "Packer and Vagrant"
+  for c in packer vagrant; do
+    if have "$c" || in_windows_path "$c"; then ok "$c already installed"
+    else warn "$c not installed"; later "$(install_hint "$c")"; fi
+  done
+  check_windows_features hyperv
+  NOTES+=(${FIXES[@]+"${FIXES[@]}"})
+}
+
 deps_vagrant() {
   local plugin
   section "Vagrant"
@@ -259,6 +331,17 @@ install_deps_main() {
   printf 'Installing what %s (%s/) needs on this machine%s\n' "$BOX" "$DISTRO" \
     "$( [ "$DRY_RUN" = 1 ] && echo ' (dry run: printing commands only)')"
   detect_platform
+  default_providers
+  if [ "$HOST_OS" = windows ] && [ "${WSL2:-none}" != none ] && [ "$(echo ${PROVIDERS:-})" = wsl2 ]; then
+    deps_windows
+    deps_summary
+    return
+  fi
+  if [ "$HOST_OS" = windows ] && [ "${HYPERV_ON_WINDOWS:-no}" = yes ] && [ "$(echo ${PROVIDERS:-})" = hyperv ]; then
+    deps_windows_hyperv
+    deps_summary
+    return
+  fi
   if ! check_platform || [ "$ERRORS" -gt 0 ]; then
     echo ""; [ ${#FIXES[@]} -eq 0 ] || printf '  %s\n' "${FIXES[@]}"
     return 1
@@ -270,7 +353,10 @@ install_deps_main() {
     linux) deps_linux ;;
   esac
   deps_vagrant
+  deps_summary
+}
 
+deps_summary() {
   echo ""
   if [ ${#NOTES[@]} -gt 0 ]; then
     printf '%s=== %s ===%s\n' "$HEADING" "Still to do" "$RESET"

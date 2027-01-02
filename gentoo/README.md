@@ -310,8 +310,8 @@ is about 1.1 GB.
 ## Hyper-V
 
 `make build PROVIDERS=hyperv` (amd64) makes a Hyper-V box from the finished
-libvirt image; [the main README](../README.md#hyper-v) describes how it is
-built and used. Three things are particular to Gentoo:
+libvirt image, or on Windows from the cloud image itself;
+[the main README](../README.md#hyper-v) describes how it is built and used. Three things are particular to Gentoo:
 
 - **The kernel stays.** `gentoo-kernel` already has the Hyper-V drivers and
   `cifs` as modules, so unlike the VirtualBox box this one needs no other
@@ -329,6 +329,10 @@ Tested on Windows Server 2025 (Core i5-7300U, Vagrant 2.4.9), with boxes built
 on Linux and on an Intel Mac: `make test` passes, with a boot of about 8 s on
 an idle host. The `hyperv-uefi` and `hyperv-smb` fixtures pass with the
 Linux-built box (2026-12-26).
+
+Built on that same Windows machine too, from MSYS2 and from Cygwin: `make build
+test` passes in both, in about 15 minutes, on an internal switch with NAT
+(2026-12-29).
 
 ### Hyper-V challenges
 
@@ -352,6 +356,55 @@ Linux-built box (2026-12-26).
   connections time out. It could be reproduced with an address that no VM was
   using, and Debian's box hit it once in eight reloads. The tests now wait up
   to 3 minutes for SSH after a reload. By hand, run the command again.
+
+## WSL2
+
+`make build PROVIDERS=wsl2` makes a WSL2 box, and the plain `.wsl` image in
+`output-wsl2/`. Microsoft's list of WSL distributions has no Gentoo.
+[The main README](../README.md#wsl2) describes the format and how it is used.
+What is particular to Gentoo:
+
+- **It starts from the stage3 tarball** (`stage3-<arch>-systemd`), not from
+  the disk image: a stage3 is a root filesystem without a kernel, which is
+  what WSL wants. `scripts/stage3.sh` finds the latest one. Pin one with
+  `STAGE3_URL=... STAGE3_CHECKSUM=sha256:...`.
+- **`scripts/wsl2.sh` replaces `base.sh` and `cleanup.sh`.** It adds sudo (from
+  the binhost), the `vagrant` user, the `en_US.UTF-8` locale and the files in
+  `files/wsl2/`. As in the other boxes, `emerge` prefers binary packages, and
+  there is no ebuild repository until you run `sudo emerge-webrsync`.
+- **Windows drives** are mounted as the `vagrant` user, and not
+  world-writable as WSL does by default (`/etc/wsl.conf`). Ansible ignores an
+  `ansible.cfg` in a world-writable directory.
+
+### WSL2 challenges
+
+- **The first start never finished.** A stage3 has no machine-id, so systemd
+  takes it for a first boot, and `systemd-firstboot` waits for answers at a
+  console that nobody sees. The box masks it.
+- **Name lookups hung.** Gentoo's `nsswitch.conf` asks `systemd-resolved`
+  first, which hangs on the DNS proxy of WSL. The service and its sockets are
+  masked, and lookups use the `resolv.conf` that WSL writes.
+- **Programs complained about the locale.** `wsl.exe` sets `LANG` from the
+  Windows display language, and a stage3 only has `C.UTF-8`. For a language
+  other than US English, add it to `/etc/locale.gen` and run `locale-gen`.
+- **Windows programs didn't start** ("Exec format error"), but only when no
+  other distro was running. WSL registers its handler for them through
+  `systemd-binfmt.service`, which systemd skips when no `binfmt.d` directory
+  has a file, as on Gentoo. The handler is shared by all running distros, so
+  Ubuntu running next to it hid the problem. The box has
+  `/etc/binfmt.d/WSLInterop.conf`.
+- **`getty@tty1` failed when other distros were running.** `/dev/tty1` is
+  shared by all of them, and nobody can see that console anyway. It is masked.
+- **Microsoft says to turn off the `systemd-tmpfiles` units too.** This box
+  keeps them: many services need the directories in `/run` that they create.
+  The reason given for turning units off is that they can break WSL, so
+  `make test` checks that the X11 socket of WSLg, which lives in `/tmp`, is
+  still there.
+
+Tested on Windows 11 Home (WSL 2.7.11, Core Ultra 9 285K), amd64, built there
+in Ubuntu's WSL distro: `make test PROVIDERS=wsl2` passes, with a boot of
+about 1.5 s. The box is about 0.45 GB. Not tested yet: building on Linux, and
+arm64.
 
 ## VirtualBox
 
@@ -383,7 +436,10 @@ and Packer's `virtualbox-ovf` builder boots it and runs
    `/etc/portage/package.accept_keywords/hako-virtualbox` accepts them. The
    modules package has `USE=dist-kernel`
    (`/etc/portage/package.use/hako-virtualbox`), so Portage rebuilds the
-   modules after every `gentoo-kernel-bin` update.
+   modules after every `gentoo-kernel-bin` update. The build also leaves a
+   patch for `vboxguest` in
+   `/etc/portage/patches/app-emulation/virtualbox-guest-modules/`, which
+   Portage applies to those rebuilds too (see [Challenges](#challenges)).
 
 Shared folders use vboxsf on arm64 and amd64 alike. (Alpine and NixOS fall
 back to rsync on arm64, because their kernels have no VirtualBox modules
@@ -410,6 +466,16 @@ VirtualBox box (VirtualBox ignores TRIM on VMDK disks).
   clears that condition and adds an `ExecCondition` that looks for
   VirtualBox's PCI vendor (`0x80ee`, the guest device `vboxguest` binds to)
   instead. `make test` checks that the service is active.
+- **Some boots hung before SSH came up.** `vboxguest` 7.2.24 releases a
+  kernel lock (RCU) that it never took, when it loads on Linux 6.5 or later
+  ([VirtualBox issue 940](https://github.com/VirtualBox/virtualbox/issues/940)).
+  Usually the kernel only logs a warning in `rcu_sched_clock_irq`, but about
+  3% of boots with two CPUs froze: 9 of 300 with the original driver, none of
+  290 with the fix. `files/virtualbox/vboxguest-rcu-unlock.patch` removes
+  the extra unlock. When a VirtualBox release has the fix, the patch stops
+  applying and the build fails: delete the patch then. In a VM made from an
+  older box, delete it from `/etc/portage/patches` if a
+  `virtualbox-guest-modules` update fails for that reason.
 
 ## Building
 
@@ -454,8 +520,8 @@ joined it, log in again or run `newgrp libvirt` (or
   [Testing](../README.md#testing)): boot time, SSH, one network file, a
   second boot, Docker. It boots with each provider's default mode, so BIOS
   on amd64.
-- `make test` on the VirtualBox box also checks that VBoxService is active
-  and that `/vagrant` is a vboxsf mount.
+- `make test` on the VirtualBox box also checks that VBoxService is active,
+  that `vboxguest` has the RCU fix and that `/vagrant` is a vboxsf mount.
 - `make fixtures-test` boots the example Vagrantfiles above, in each boot
   mode, and checks that the guest booted in the mode its name claims (see
   [Testing example Vagrantfiles](../README.md#testing-example-vagrantfiles)).

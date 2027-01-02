@@ -15,6 +15,8 @@
 # image installs NixOS onto a second disk with the official installer tools
 # (build-installer), and that disk, booted on its own, becomes the box.
 
+include ../scripts/require-sh.mk
+
 OS         := nixos
 OS_VERSION := 26.05
 CHANNEL    := https://channels.nixos.org/nixos-$(OS_VERSION)
@@ -140,8 +142,9 @@ build-installer:
 	@if [ -n "$(HELPER_IMAGE_URL)" ]; then set -- "$(HELPER_IMAGE_URL)" "$(HELPER_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/helper-image.sh 13 $(ARCH)) || exit 1; fi; \
 	echo "helper image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	cd packer && packer build -force -only=install.qemu.installer $(PACKER_VARS) \
-	  -var helper_image_url="$$1" -var helper_image_checksum="$$2" .
+	  -var helper_image_url="$$file" -var helper_image_checksum="$$2" .
 
 # Step 2: boot the installed disk, check and clean it up: the libvirt box.
 build-libvirt: build-installer
@@ -174,10 +177,10 @@ catalog:
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.)
+# (stat -c is GNU, -f is BSD; GNU has another -f.)
 check-size:
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done

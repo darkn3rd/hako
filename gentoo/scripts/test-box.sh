@@ -48,6 +48,7 @@ trap 'cd "$workdir" && vagrant destroy -f >/dev/null 2>&1 || true; rm -rf "$work
 # Vagrantfile it finds walking up from the current directory, so running from
 # the repo can pick up an unrelated one in a parent directory.
 cd "$workdir"
+if [[ $provider == hyperv ]]; then hyperv_allow "$workdir"; hyperv_pick_switch; fi
 
 drop_cached_box "$box" "$version" "$provider"
 if [[ $vagrant_provider == libvirt ]]; then
@@ -120,6 +121,15 @@ if [[ $provider == virtualbox ]]; then
   vagrant ssh -c 'set -e
     systemctl is-active virtualbox-guest-additions.service
     mount -t vboxsf
+    ko=$(sudo modinfo -n vboxguest)
+    test -f "$ko"
+    # grep sees no symbols in a compressed module, so unpack it first.
+    case $ko in *.xz) unpack="xz -dc" ;; *.zst) unpack="zstd -dc" ;; *.gz) unpack="gzip -dc" ;; *) unpack="cat" ;; esac
+    $unpack "$ko" > /tmp/vboxguest.ko
+    if grep -q __rcu_read_unlock /tmp/vboxguest.ko; then
+      echo "FAIL: vboxguest lacks the RCU fix; some boots will hang" >&2; exit 1
+    fi
+    echo "vboxguest RCU fix: ok"
     test -f /vagrant/Vagrantfile && echo "vboxsf shared folder: ok"'
 fi
 

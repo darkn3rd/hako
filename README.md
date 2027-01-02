@@ -9,7 +9,7 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/ubuntu-26.04` | arm64        | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 | `hako/ubuntu-26.04` | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (new, not yet published) |
 | `hako/archlinux`    | amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` (new, not yet published) |
-| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
+| `hako/gentoo`       | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64), `wsl2` (amd64) |
 | `hako/rockylinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/almalinux-10` | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
 | `hako/debian-13`    | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox`, `hyperv` (amd64; new, not yet published) |
@@ -21,7 +21,8 @@ this repository's GitHub Releases with a Vagrant box catalog.
 | `hako/endeavouros`  | arm64, amd64 (Intel x86) | `libvirt` (vagrant-qemu, vagrant-libvirt), `virtualbox` |
 
 `hyperv` is Vagrant's built-in Hyper-V provider on Windows; see
-[Hyper-V](#hyper-v).
+[Hyper-V](#hyper-v). `wsl2` is for WSL2 on Windows, Home included; see
+[WSL2](#wsl2).
 
 Both architectures share one box name; Vagrant picks the one matching the
 host. Each is built natively on a host of its own architecture (never
@@ -117,6 +118,43 @@ before they are published:
 config.vm.box_url = "file:///path/to/hako/boxes/ubuntu-26.04.local.json"
 ```
 
+### VirtualBox on Windows with Hyper-V
+
+If Windows runs Hyper-V, use the `hyperv` box where there is one
+([Hyper-V](#hyper-v): Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo;
+until it is published, build it). VirtualBox works there too, but it has to
+run on top of Hyper-V, and some boots stall before SSH comes up.
+
+On Windows Server 2025 (VirtualBox 7.2.24, a 4-CPU Intel NUC), 8 of 100 boots
+of the Debian box had no SSH after two minutes; the others usually took about
+30 seconds.
+
+| CPUs and firmware | No SSH after two minutes |
+|-------------------|--------------------------|
+| 1, UEFI           | 1 of 20                  |
+| 2, UEFI           | 2 of 20                  |
+| 3, UEFI           | 4 of 20                  |
+| 4, UEFI           | 0 of 20                  |
+| 2, BIOS           | 1 of 20                  |
+
+These numbers are too small to say that one setting is better than another.
+Setting `--paravirt-provider hyperv` didn't stop the stalls either (3 of 12).
+Most were early in the kernel's startup, and none showed the Guest Additions
+driver loaded, so this isn't a Guest Additions problem.
+
+- **If a boot stalls,** stop the VM and start it again:
+  `vagrant halt --force`, then `vagrant up`.
+- **The first boot of a new VM is slower.** It spent about 40 seconds in the
+  firmware before Linux started. Vagrant's default `boot_timeout` (300
+  seconds) is long enough; don't set it much lower.
+- **`VERR_NEM_NOT_AVAILABLE`** means the Windows Hypervisor Platform is off.
+  VirtualBox needs it when Hyper-V is on. From an elevated PowerShell, then
+  restart Windows:
+
+  ```powershell
+  Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform
+  ```
+
 ### What is in the box
 
 - Ubuntu 26.04 server cloud image (arm64 or amd64), packages upgraded at build time.
@@ -152,6 +190,47 @@ hashicorp/tap/packer`), QEMU (Homebrew), VirtualBox 7.1+ for the VirtualBox
 box, Vagrant 2.4+ with the `vagrant-qemu` plugin, `jq`, and `gh` for publishing.
 `mise run deps` installs them (see below).
 
+### Building on Windows
+
+Two boxes can be built on Windows itself: the [WSL2 one](#wsl2), which is the
+default there for `gentoo/`, and Gentoo's [Hyper-V one](#building-it-on-windows)
+(`PROVIDERS=hyperv`, which needs Hyper-V, so not Windows Home, and a few more
+tools). In an MSYS2 or Cygwin shell, `mise run deps`
+installs what is missing and `mise run doctor` checks the machine, including the
+Windows features that WSL2 needs (see [below](#setting-up-with-mise)). `make`
+needs a Unix shell, with the tools on its `PATH`:
+
+- **MSYS2** is the shell to use. It ignores most of the Windows `PATH`, so
+  install the tools in it: `pacman -S make jq perl openssh` (`shasum` comes with Perl).
+  `make publish` also needs `gh`. To use the one installed in Windows, set
+  `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
+- **PowerShell** has no Unix shell on its `PATH`, and `make` stops with a
+  message that says so. Go through MSYS2 instead, in the distro's directory
+  (MSYS2 is in `C:\tools\msys64` when Chocolatey installed it):
+
+  ```powershell
+  & "C:\msys64\msys2_shell.cmd" -defterm -no-start -here -msys -c "make build test PROVIDERS=wsl2"
+  ```
+
+  Add `-use-full-path` before `-c` to keep the Windows `PATH`, for `gh`.
+- **Cygwin** works too: `apt-cyg install make jq curl perl openssh`, or with
+  Chocolatey, in an elevated PowerShell:
+
+  ```powershell
+  choco install -y --source=cygwin make jq curl perl openssh
+  ```
+
+  A package name it doesn't know is skipped without an error, so check with
+  `mise run doctor`. To run `make` from PowerShell, in the distro's directory:
+
+  ```powershell
+  $env:CHERE_INVOKING = 1
+  & "C:\tools\cygwin\bin\bash.exe" --login -c "make build test"
+  ```
+
+Git Bash isn't needed. If you already have it, it works as well, with `make` and
+`jq` installed in Windows.
+
 ### Setting up with mise
 
 Each distro directory has its own `mise.toml` (there is none at the repo
@@ -186,7 +265,13 @@ package manager:
 - **Vagrant on Linux:** on Debian/Ubuntu and Fedora it comes from
   HashiCorp's repository, since distro packages are older than 2.4. On Arch
   it comes from the AUR through `paru` or `yay`, if one is installed.
-- **Then, everywhere:** the Vagrant plugin `make test` uses (`vagrant-qemu`
+- **Windows, for the Hyper-V box** (`PROVIDERS=hyperv mise run deps`, Gentoo):
+  the same, plus `xorriso` and `qemu-img` in MSYS2. It only says how to install
+  Packer and Vagrant for Windows.
+- **Windows, for the WSL2 box:** `pacman` in MSYS2, or `apt-cyg` in Cygwin,
+  installs `make`, `jq`, `curl`, Perl and OpenSSH. It only says how to turn on
+  Windows features or add a WSL distro, and does nothing more.
+- **Then, on macOS and Linux:** the Vagrant plugin `make test` uses (`vagrant-qemu`
   on macOS, `vagrant-libvirt` on Linux), and Vagrant's insecure key, which
   the build logs in with.
 
@@ -227,10 +312,19 @@ Additions. They still can't run VMs at the same time.
   disk space.
 
 When something fails, the fixes start with `mise run deps`, followed by the
-individual commands for this platform (Homebrew, apt, pacman or dnf). Native
-Windows is detected and pointed at WSL2 with nested virtualization, which
-counts as a Linux host. Exit status is 1 if any check fails; warnings don't
+individual commands for this platform (Homebrew, apt, pacman, dnf or apt-cyg).
+Exit status is 1 if any check fails; warnings don't
 fail it.
+
+On Windows, `doctor` checks for the WSL2 box where the distro has one: the
+tools, the WSL distro to build in, and that Virtual Machine Platform is on.
+`PROVIDERS=hyperv mise run doctor` checks what testing a Hyper-V box needs, and
+for Gentoo also what building it needs: the tools, that Hyper-V and its
+PowerShell module are on, that you may manage it, and which switch and address
+the build would use. Windows Home doesn't have Hyper-V, so there it says so and
+stops: the box can't be tested there, but it can be built in WSL2. So can the
+other boxes: WSL2 with nested virtualization counts as a Linux host. (Not
+Ubuntu's, which are built on macOS only so far.)
 
 Both scripts work without mise too (`scripts/doctor`,
 `scripts/install-deps`). What a distro needs is in its
@@ -275,6 +369,74 @@ machine type, EFI firmware and VirtualBox platform are all chosen from `ARCH`
 Boxes land in `boxes/`, named
 `ubuntu-26.04-<version>-<provider>-<arch>.box`.
 
+### Source images
+
+Every build starts from an image downloaded from the distribution (160 MB to
+1.2 GB). `scripts/fetch-source.sh` keeps these downloads in one directory per
+user, so builds of any distro, branch or worktree download each image once:
+
+| Setting | Directory |
+|---|---|
+| `HAKO_SOURCE_DIR` not set | `~/.cache/hako/sources` (`$XDG_CACHE_HOME/hako/sources` if that is set) |
+| `HAKO_SOURCE_DIR=/path` | `/path`, which must exist |
+
+Each build still asks the distribution for the current checksum. An image
+with that checksum is used from the directory; otherwise it is downloaded
+under a temporary name, checked, and only then renamed. The whole file is
+checked every time, so a damaged file is replaced, and an image rebuilt under
+the same URL is downloaded again. File names start with the checksum, for
+example `3deac6366b7ab3a2-ubuntu-26.04-server-cloudimg-amd64.img`.
+
+To share the downloads between machines, create a directory on a file share
+and set the variable on each of them, with an absolute path:
+
+```bash
+mkdir /Volumes/nas/hako-sources                      # once
+export HAKO_SOURCE_DIR=/Volumes/nas/hako-sources     # e.g. in ~/.zshrc
+make ubuntu-build
+```
+
+- **Several builds at once** are safe, on one machine or several. No locks
+  are used, so builds that need the same missing image at the same moment
+  each download it, and one copy is kept.
+- **If the directory is missing** (a share that is not mounted), the build
+  says so and uses the default directory. It never creates the directory you
+  set, since that could fill the local disk under a mount point.
+- **If the share is read-only or full**, images already on it are used, and
+  new ones go to the default directory.
+- **If the share hangs**, so does the build, as with any other program
+  reading from it. Unset `HAKO_SOURCE_DIR` to build without it.
+
+Old images are not removed. The directory holds nothing else, so to clear it,
+delete its files while no build is running:
+
+```bash
+ls -lh ~/.cache/hako/sources
+rm -rf ~/.cache/hako/sources          # or the files in HAKO_SOURCE_DIR
+```
+
+Earlier versions left downloads in `<distro>/packer/packer_cache/` and
+`~/.cache/hako/freebsd/`. Both can be deleted too.
+
+`CLOUD_IMAGE_URL=... CLOUD_IMAGE_CHECKSUM=sha256:...` builds from another
+image (`HELPER_IMAGE_URL` and `HELPER_IMAGE_CHECKSUM` for NixOS and
+EndeavourOS), and it is kept the same way. Packer handles these itself, as
+before: a local file, and a checksum that is not a sha256 or sha512 value
+(such as `none` or `file:https://...`).
+
+What each distro keeps there:
+
+- **Ubuntu, Arch Linux, Gentoo, Rocky Linux, AlmaLinux, Debian, Fedora and
+  Alpine Linux:** the cloud image.
+- **FreeBSD:** the `.xz` download, unpacked into `output-source/` for each
+  build and deleted after it.
+- **NixOS and EndeavourOS:** the Debian image for the helper VM, the same
+  file that the Debian box uses. The rest is downloaded inside that VM and
+  not kept: the NixOS channel, and for EndeavourOS the Arch root file system
+  (the arm64 one has a signature but no published SHA-256).
+
+`scripts/test-fetch-source.sh` tests the script without a network.
+
 ### libvirt
 
 Packer's `qemu` builder boots the cloud image itself as the disk
@@ -309,6 +471,22 @@ considered:
 Option 1 keeps a single base: both boxes are the same configured cloud
 image, the VirtualBox build is short, and no installer runs at all.
 
+**`vboxguest` can hang a boot.** VirtualBox's own guest driver releases a
+kernel lock (RCU) that it never took, when it loads on Linux 6.5 or later
+([VirtualBox issue 940](https://github.com/VirtualBox/virtualbox/issues/940),
+still open in 7.2.24). Usually the kernel only logs a warning in
+`rcu_sched_clock_irq`, but some boots freeze before SSH comes up: 9 of 300
+in a test with Gentoo and two CPUs, and none of 290 with the fix. Each box
+avoids it in one of two ways, and `make test` checks for it:
+
+- Ubuntu, Debian, Fedora, Rocky Linux and AlmaLinux build the driver from the
+  Guest Additions ISO. `scripts/vbox-guest-additions.sh` fixes the source
+  before it installs it, so modules rebuilt for a later kernel have the fix
+  too. Installing other Guest Additions in a VM (the vagrant-vbguest plugin
+  does this) brings the bug back until VirtualBox fixes it.
+- NixOS uses the driver in the Linux kernel, which does not have the bug.
+  Alpine, Arch Linux and EndeavourOS always did.
+
 ### Hyper-V
 
 ```bash
@@ -316,8 +494,9 @@ make build PROVIDERS=hyperv      # amd64 hosts only; also builds the libvirt ima
 ```
 
 Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo have a Hyper-V box (amd64
-only). It isn't in the default `PROVIDERS`: name it. No Windows machine is
-needed to build it, because Packer's Hyper-V builders aren't used: like the
+only). It isn't in the default `PROVIDERS`: name it. Gentoo's can also be
+[built on Windows](#building-it-on-windows). On macOS and Linux no Windows
+machine is needed, because Packer's Hyper-V builders aren't used: like the
 VirtualBox box, it is made from the finished libvirt image, which stays as it
 is. It must be the image in the libvirt box of the same `VERSION` (today,
 unless you pass one), or the build stops: an image is never packaged under
@@ -355,6 +534,53 @@ dynamic), and Secure Boot is off, because Gentoo's boot loader and kernel
 aren't signed. For the other four you can try it with Microsoft's certificate
 for Linux, with the VM stopped (not tested):
 `Set-VMFirmware <vm> -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority`.
+
+#### Building it on Windows
+
+Gentoo's Hyper-V box can be built and tested on one Windows machine with
+Hyper-V, in an elevated shell (or as a member of Hyper-V Administrators):
+
+```bash
+make build test PROVIDERS=hyperv HYPERV_SWITCH="Default Switch"
+```
+
+There is no libvirt image to start from, so Packer boots the cloud image on
+Hyper-V (`packer/hyperv-iso/`) and runs the scripts of both builds in it. The
+result is the same kind of box, in `boxes/`.
+
+- **Tools.** Packer and Vagrant for Windows (`choco install packer vagrant`),
+  and in MSYS2:
+  `pacman -S make jq perl xorriso mingw-w64-ucrt-x86_64-qemu-image-util`. Use
+  its **UCRT64** shell, where `qemu-img` is on the `PATH`, with
+  `MSYS2_PATH_TYPE=inherit` set in Windows so that it finds Packer and Vagrant.
+  From PowerShell:
+
+  ```powershell
+  & "C:\msys64\msys2_shell.cmd" -defterm -no-start -here -ucrt64 -use-full-path -c "make build test PROVIDERS=hyperv"
+  ```
+
+  Cygwin works too, but has no `qemu-img` or `xorriso` of its own. Install
+  those two in MSYS2 and add its directories to the **end** of Cygwin's `PATH`
+  (`C:\tools\msys64` when Chocolatey installed it):
+
+  ```bash
+  PATH="$PATH:/cygdrive/c/msys64/ucrt64/bin:/cygdrive/c/msys64/usr/bin"
+  ```
+- **The build VM's address.** Packer normally asks Hyper-V for it, which gets it
+  from the KVP daemon in the VM, and the cloud image has none yet. So the VM gets
+  a fixed address through its cloud-init seed. `../scripts/hyperv-network.ps1`
+  picks a free one on the switch's network, with Windows as the gateway, on
+  every build, since the network of "Default Switch" can change.
+- **`HYPERV_SWITCH`** names the switch. Without it the build takes the only
+  switch there is, or "Default Switch". An internal switch you made yourself
+  needs NAT (`New-NetNat`), because the build downloads packages.
+- **`HYPERV_ADDRESS`** sets the address. On an external switch it is required:
+  the VM is then on your own network, so use an address that is free there.
+- `make test` doesn't use that address. It needs DHCP on the switch, like any
+  VM made from the box.
+- Tested on Windows Server 2025 with an internal switch and NAT. "Default
+  Switch" (Windows 10 and 11) and external switches haven't been tried. WSL's
+  own switch doesn't work: Windows couldn't reach a VM on it.
 
 #### Using it
 
@@ -400,6 +626,83 @@ vagrant up --provider=hyperv
   address up fails, Windows sends its traffic through the default route for a
   while. Run the command again. `make test` and the fixtures wait for SSH.
 
+### WSL2
+
+```bash
+make build PROVIDERS=wsl2        # on Windows with WSL2, or on Linux
+```
+
+Only distributions that Microsoft's own list (`wsl --list --online`) doesn't
+have get a WSL2 box. So far that is Gentoo; what is particular to it is in
+[gentoo/README.md](gentoo/README.md#wsl2).
+
+WSL2 runs on the same hypervisor as Hyper-V, but its images are not Hyper-V
+images. WSL starts one VM of its own with Microsoft's kernel, and every
+distro runs in it. A distro is only a root filesystem: no kernel, boot
+loader, disk or network configuration. So this box isn't made from the
+libvirt image, and building it needs no Packer, QEMU or hardware
+virtualization:
+
+1. The Makefile downloads the distribution's root filesystem tarball and
+   checks its sha256.
+2. `../scripts/wsl2-rootfs.sh` unpacks it in a temporary directory, runs the
+   distro's `scripts/wsl2.sh` in a chroot as root, and packs the result as a
+   `.wsl` file, which is a gzipped tar. On Linux it uses `sudo`. On Windows
+   (MSYS2 or Cygwin) it runs in the default WSL distro, or the one named in
+   `WSL_BUILD_DISTRO`, and installs nothing there.
+3. `../scripts/make-wsl2-box.sh` packs that as a Vagrant box.
+
+`PROVIDERS=wsl2 mise run doctor` checks a machine for this; on Windows,
+`mise run doctor` is enough.
+
+**Box format.** An uncompressed tar with three files:
+
+| File | Contents |
+|---|---|
+| `metadata.json` | `{"provider": "wsl2", "architecture": "amd64"}` |
+| `box.wsl` | the image, for `wsl --import` or `wsl --install --from-file` |
+| `Vagrantfile` | the Vagrantfile that every hako box has |
+
+What a provider can count on in the image:
+
+- The default user is `vagrant` (uid 1000), with passwordless sudo and the
+  insecure public keys of Vagrant. It has no password.
+- systemd is on, and `systemctl is-system-running --wait` returns once the
+  distro has started. It says `running`, or `degraded` when another distro
+  with systemd is already running: all WSL2 distros share one cgroup tree, and
+  `user@<uid>.service` then fails with "Device or resource busy". Every distro
+  has this, Microsoft's Ubuntu included; only systemd user sessions are
+  missing.
+- sshd is installed but **not started**. All WSL2 distros share one network,
+  so only one can listen on port 22. To use SSH, write a `Port` to a file in
+  `/etc/ssh/sshd_config.d/` and start `sshd.service`; Windows reaches it on
+  `127.0.0.1`. Host keys are made on the first start of each distro.
+
+**Using it.** Vagrant needs the
+[vagrant-wsl2](https://github.com/darkn3rd/vagrant-wsl2) plugin:
+
+```powershell
+vagrant plugin install vagrant-wsl2
+```
+
+```ruby
+Vagrant.configure("2") do |config|
+  config.vm.box = "hako/gentoo"
+  config.vm.box_url = "https://darkn3rd.github.io/hako/gentoo.json"
+  config.vm.provider :wsl2
+end
+```
+
+The image also works without Vagrant (WSL 2.4.4 or later), from
+`output-wsl2/` after a build:
+
+```powershell
+wsl --install --from-file hako-gentoo-amd64.wsl
+```
+
+That adds a distro named `hako-gentoo`. `wsl --unregister hako-gentoo`
+deletes it and everything in it.
+
 ## Testing
 
 ```bash
@@ -438,10 +741,17 @@ because Vagrant loads the first Vagrantfile it finds walking up from the
 current directory, and an unrelated one in a parent of the repository would
 break the run.
 
-The Hyper-V box can only be tested on Windows. Copy it into the distro's
-`boxes/` there, and run `make test` from an elevated MSYS2 or Git Bash shell
+The WSL2 box can only be tested on Windows too, in an MSYS2 or Git Bash shell,
+which doesn't have to be elevated: `make test PROVIDERS=wsl2`. It doesn't use
+Vagrant: `scripts/test-wsl2.sh` calls `wsl.exe` itself. It imports
+the box as a distro named `hako-test-gentoo-<number>`, checks it and removes
+it, and leaves other distros alone.
+
+The Hyper-V box can only be tested on Windows. If it was built elsewhere, copy
+it into the distro's `boxes/` there, and run `make test` from an elevated MSYS2 or Cygwin shell
 with `make`, `jq`, `shasum` and Vagrant on its `PATH`. `HYPERV_SWITCH` names
-the virtual switch when there is more than one:
+the virtual switch, which needs DHCP. Without it the test takes the only switch
+there is, or "Default Switch", as the build on Windows does:
 
 ```bash
 make test PROVIDERS=hyperv VERSION=2026.12.26 HYPERV_SWITCH="Default Switch"
@@ -1013,9 +1323,9 @@ challenges met building the box. The differences from the Ubuntu box:
 - **arm64 and amd64**, one box name, each built natively, with libvirt and
   VirtualBox boxes.
 - **The image is xz-compressed**, which Packer cannot read: `make build`
-  downloads it, checks its SHA-256 from the release's `CHECKSUM.SHA256`,
-  and unpacks it into `~/.cache/hako/freebsd` (`IMAGE_CACHE`), reusing it
-  while it matches. `xz` is needed on the host (`mise run deps` installs it).
+  checks the download against the release's `CHECKSUM.SHA256` and unpacks it
+  for each build (see [Source images](#source-images)). `xz` is needed on the
+  host (`mise run deps` installs it).
 - **Updated at build time:** the base system with `pkg` (FreeBSD 15 installs
   it as packages) or `freebsd-update`, and packages with `pkg upgrade`; the
   VM then reboots into the updated system.
@@ -1086,7 +1396,9 @@ The differences from the Ubuntu box:
   escape when a login shell exits, which breaks Vagrant's parsing of its own
   commands' output on `vagrant up`.
 - **VirtualBox:** on amd64 the box enables
-  `virtualisation.virtualbox.guest` (in `/etc/nixos/hako-provider.nix`);
+  `virtualisation.virtualbox.guest` (in `/etc/nixos/hako-provider.nix`),
+  with the kernel's own modules (`use3rdPartyModules = false`; see
+  [virtualbox](#virtualbox));
   Linux has no VirtualBox guest modules on arm64, so there the box
   Vagrantfile uses an rsync shared folder.
 - **Kernel:** the 6.12 LTS kernel (`linuxPackages_6_12`, from NixOS's
@@ -1201,13 +1513,20 @@ freebsd/               FreeBSD 15.1 box (same layout)
 nixos/                 NixOS 26.05 box (same layout, plus nixos/ with the
                        box's configuration.nix)
 endeavouros/           EndeavourOS box (same layout)
-scripts/               shared by every distro: catalog.sh and release-notes.sh
+scripts/               shared by every distro: fetch-source.sh (downloads and
+                       keeps the source images; test-fetch-source.sh tests
+                       it), catalog.sh and release-notes.sh
                        (make test and make publish), doctor-lib.sh and
                        install-deps-lib.sh (each distro's scripts/doctor and
-                       scripts/install-deps), and the Hyper-V box's
-                       hyperv-guest.sh, make-hyperv-box.sh and
-                       hyperv-test-lib.sh. Also test-results, which runs and
-                       records the tests
+                       scripts/install-deps), vbox-guest-additions.sh
+                       (VirtualBox boxes built from the ISO), and the
+                       Hyper-V box's
+                       hyperv-guest.sh, make-hyperv-box.sh,
+                       hyperv-test-lib.sh, and for building it on Windows
+                       hyperv-disk.sh and hyperv-network.ps1, and the WSL2 box's
+                       wsl2-rootfs.sh and make-wsl2-box.sh; and
+                       require-sh.mk, included by every Makefile. Also
+                       test-results, which runs and records the tests
 test-results/          test results and timings per main commit and host
 third_party/moby/      Moby's check-config.sh, run by every test script
 
@@ -1215,7 +1534,8 @@ Inside each distro directory:
   Makefile             build / test / publish
   mise.toml            tools (packer, jq, gh) and tasks: deps, doctor, and
                        build/test/publish calling make
-  packer/              Packer templates (qemu + virtualbox-ovf sources; hyperv.pkr.hcl)
+  packer/              Packer templates (qemu + virtualbox-ovf sources; hyperv.pkr.hcl);
+                       Gentoo's hyperv-iso/ builds the Hyper-V box on Windows
   cloud-init/          NoCloud seed used only during the libvirt build
   files/               network, cloud-init and systemd files put in the box
   scripts/             provisioning, OVF, test helpers; doctor, install-deps
@@ -1245,8 +1565,9 @@ Releases, with its 2 GiB-per-asset limit, works as the download host.
 3. **Hyper-V (amd64): publish the boxes.** The build exists for
    Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (see
    [Hyper-V](#hyper-v)), and each box passed `make test PROVIDERS=hyperv` on
-   Windows Server 2025. What is left is to publish them. The other distros,
-   and Hyper-V on Windows on ARM (arm64), are later options.
+   Windows Server 2025. Gentoo's is published; the other four are left. The
+   other distros, and Hyper-V on Windows on ARM (arm64), are later options.
+   Only Gentoo's can be built on Windows so far.
 
 4. **Optional: register `hako/ubuntu-26.04` on the HCP Vagrant Registry**
    (free for public boxes), with provider URLs pointing at the GitHub

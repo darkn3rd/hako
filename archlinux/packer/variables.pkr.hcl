@@ -26,6 +26,13 @@ variable "cloud_image_checksum" {
   default     = ""
 }
 
+# The verified local copy of that image (../scripts/fetch-source.sh), used
+# instead of downloading cloud_image_url when set.
+variable "cloud_image_file" {
+  type    = string
+  default = ""
+}
+
 variable "accelerator" {
   type        = string
   description = "QEMU accelerator: hvf on an Intel Mac, kvm on Linux."

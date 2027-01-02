@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Helpers for testing the Hyper-V boxes, shared by each distro's
-# scripts/test-box.sh and scripts/fixtures. Source it. The boxes are built on
-# a Mac or Linux, but Hyper-V runs only on Windows, where these scripts run
-# in an MSYS2 or Git Bash shell and vagrant is a native Windows program. On
+# scripts/test-box.sh and scripts/fixtures. Source it. Most boxes are built
+# on a Mac or Linux, but Hyper-V runs only on Windows, where these scripts run
+# in an MSYS2 or Cygwin shell and vagrant is a native Windows program. On
 # other hosts everything here leaves paths and settings as they are.
 
 on_windows() {
@@ -26,9 +26,27 @@ file_url() {
   if on_windows; then printf 'file:///%s\n' "$(cygpath -m "$1")"; else printf 'file://%s\n' "$1"; fi
 }
 
-# hyperv_vagrant_config: provider settings for a test Vagrantfile. With
-# several virtual switches Vagrant stops and asks which one to use, so name
-# one in HYPERV_SWITCH ("Default Switch" on Windows 10 and 11).
+# hyperv_allow DIR: let Hyper-V keep a VM in DIR, which Vagrant does under the
+# Vagrantfile's directory. Hyper-V runs as SYSTEM (S-1-5-18), which has no
+# access to directories made in Cygwin's /tmp.
+hyperv_allow() {
+  case $(uname -s) in CYGWIN*) ;; *) return 0 ;; esac
+  icacls.exe "$(cygpath -w "$1")" /grant '*S-1-5-18:(OI)(CI)F' >/dev/null
+}
+
+# hyperv_pick_switch: set HYPERV_SWITCH to the switch that the build on Windows
+# would use, or fail and say why. With several virtual switches Vagrant stops
+# and asks which one to use, which a test can't answer.
+hyperv_lib_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+hyperv_pick_switch() {
+  local name
+  name=$(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+    -File "$(host_path "$hyperv_lib_dir/hyperv-network.ps1")" -SwitchOnly </dev/null) || return 1
+  export HYPERV_SWITCH=${name%$'\r'}
+}
+
+# hyperv_vagrant_config: provider settings for a test Vagrantfile, with the
+# switch in HYPERV_SWITCH if it is set.
 hyperv_vagrant_config() {
   cat <<'EOF'
   config.vm.provider "hyperv" do |hv|

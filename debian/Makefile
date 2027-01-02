@@ -15,6 +15,8 @@
 # arm64 and amd64, each built natively (never emulated) from Debian's
 # "generic" cloud image for that architecture.
 
+include ../scripts/require-sh.mk
+
 OS         := debian
 OS_VERSION := 13
 NAME       := $(OS)-$(OS_VERSION)
@@ -145,8 +147,9 @@ build-libvirt:
 	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
-	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" .
+	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var cloud_image_file="$$file" .
 
 # Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
 # OVF, then let Packer add the Guest Additions. (The cloud image variables
@@ -209,10 +212,10 @@ catalog:
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.)
+# (stat -c is GNU, -f is BSD; GNU has another -f.)
 check-size:
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done

@@ -17,6 +17,8 @@
 # GenericCloud Base image for that architecture. Rocky 10's x86_64 build
 # needs an x86-64-v3 CPU (Haswell or newer, with AVX2).
 
+include ../scripts/require-sh.mk
+
 OS         := rockylinux
 OS_VERSION := 10
 NAME       := $(OS)-$(OS_VERSION)
@@ -158,8 +160,9 @@ build-libvirt:
 	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
 	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
-	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" .
+	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var cloud_image_file="$$file" .
 
 # Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
 # OVF, then let Packer add the Guest Additions. (The cloud image variables
@@ -234,7 +237,7 @@ catalog: need-box
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.) size_report turns a byte
+# (stat -c is GNU, -f is BSD; GNU has another -f.) size_report turns a byte
 # count into "362.4 MiB (380042492 bytes), 18% of the 2.0 GiB limit".
 size_report = awk -v n=$(1) -v max=$(MAX_ASSET) ' \
   function h(x, i) { for (i = 1; x >= 1024 && i < 5; i++) x /= 1024; \
@@ -243,7 +246,7 @@ size_report = awk -v n=$(1) -v max=$(MAX_ASSET) ' \
     printf("%s (%d bytes), %.0f%% of the %s limit", h(n), n, 100 * n / max, h(max)) }'
 check-size: need-box
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  report=$$($(call size_report,$$size)); \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f: $$report, over GitHub's limit" >&2; exit 1; fi; \
 	  echo "$$f: $$report"; \

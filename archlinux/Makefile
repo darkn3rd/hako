@@ -15,6 +15,8 @@
 # amd64 only: Arch Linux publishes no official arm64 cloud image (Arch Linux
 # ARM is a separate project), and boxes are built natively, never emulated.
 
+include ../scripts/require-sh.mk
+
 OS         := archlinux
 NAME       := $(OS)
 BOX        := hako/$(NAME)
@@ -68,6 +70,11 @@ ifneq ($(ARCH),amd64)
 $(error Arch Linux boxes are amd64 only (no official arm64 cloud image); this host is $(ARCH))
 endif
 
+# The image's current checksum is looked up at build time
+# (scripts/cloud-image.sh). Set both to use another image.
+CLOUD_IMAGE_URL      ?=
+CLOUD_IMAGE_CHECKSUM ?=
+
 CATALOG       := ../$(NAME).json
 LOCAL_CATALOG := boxes/$(NAME).local.json
 TAG           := $(NAME)-v$(VERSION)
@@ -89,7 +96,7 @@ all: build test
 # Packer needs an ISO tool for the cloud-init seed CD.
 preflight:
 	@missing=; \
-	for c in packer qemu-system-x86_64 qemu-img jq; do \
+	for c in packer qemu-system-x86_64 qemu-img jq curl; do \
 	  command -v $$c >/dev/null || missing="$$missing $$c"; done; \
 	command -v xorriso >/dev/null || command -v mkisofs >/dev/null || \
 	  command -v hdiutil >/dev/null || missing="$$missing xorriso"; \
@@ -108,7 +115,12 @@ init: preflight
 build: init $(addprefix build-,$(PROVIDERS))
 
 build-libvirt:
-	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) .
+	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
+	else set -- $$(scripts/cloud-image.sh) || exit 1; fi; \
+	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
+	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
+	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var cloud_image_file="$$file" .
 
 # Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
 # OVF, then let Packer add the VirtualBox guest utilities.
@@ -136,10 +148,10 @@ catalog:
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.)
+# (stat -c is GNU, -f is BSD; GNU has another -f.)
 check-size:
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done

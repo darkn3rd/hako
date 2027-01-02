@@ -12,7 +12,9 @@
 #
 # arm64 and amd64, each built natively (never emulated) from FreeBSD's
 # BASIC-CLOUDINIT (UFS) VM image for that architecture, which FreeBSD
-# publishes xz-compressed: it is downloaded and unpacked into IMAGE_CACHE.
+# publishes xz-compressed: it is unpacked into output-source for each build.
+
+include ../scripts/require-sh.mk
 
 OS         := freebsd
 OS_VERSION := 15.1
@@ -87,10 +89,9 @@ EFI_CODE  ?= $(word 1,$(subst :, ,$(efi_pair)))
 EFI_VARS  ?= $(word 2,$(subst :, ,$(efi_pair)))
 endif
 
-# The release's VM image is downloaded, checked and unpacked at build time
-# (scripts/cloud-image.sh). Set CLOUD_IMAGE_URL (a file:// URL) to use
-# another image, with CLOUD_IMAGE_CHECKSUM (or none).
-IMAGE_CACHE ?= $(HOME)/.cache/hako/freebsd
+# The release's VM image and its checksum are looked up at build time
+# (scripts/cloud-image.sh). Set CLOUD_IMAGE_URL to use another image, qcow2
+# or qcow2.xz, with CLOUD_IMAGE_CHECKSUM (or none for a local qcow2).
 CLOUD_IMAGE_URL      ?=
 CLOUD_IMAGE_CHECKSUM ?=
 
@@ -134,12 +135,16 @@ init: preflight
 build: init $(addprefix build-,$(PROVIDERS))
 
 build-libvirt:
-	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)" "$(CLOUD_IMAGE_URL)"; \
-	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH) $(IMAGE_CACHE)) || exit 1; \
-	  set -- "file://$$1" none "$$2"; fi; \
+	@if [ -n "$(CLOUD_IMAGE_URL)" ]; then set -- "$(CLOUD_IMAGE_URL)" "$(CLOUD_IMAGE_CHECKSUM)"; \
+	else set -- $$(scripts/cloud-image.sh $(OS_VERSION) $(ARCH)) || exit 1; fi; \
 	echo "cloud image: $$1"; \
+	file=$$(../scripts/fetch-source.sh "$$1" "$$2") || exit 1; \
+	case $$file in /*.xz) \
+	  mkdir -p output-source && xz -dc "$$file" > output-source/image.qcow2 || exit 1; \
+	  file=../output-source/image.qcow2; set -- "$$1" none;; esac; \
 	cd packer && packer build -force -only=hako.qemu.libvirt $(PACKER_VARS) \
-	  -var cloud_image_url="$$1" -var cloud_image_checksum="$$2" -var image_source="$$3" .
+	  -var cloud_image_url="$$file" -var cloud_image_checksum="$$2" -var image_source="$$1" . && \
+	rm -rf ../output-source
 
 # Reuses the finished libvirt image: convert it to a VMDK in a VirtualBox
 # OVF, then let Packer add the Guest Additions. (The cloud image variables
@@ -169,10 +174,10 @@ catalog:
 	  $(call box_file,$(p)) $(RELEASE_URL)/$(notdir $(call box_file,$(p))) &&) true
 
 # Every box must exist and be under GitHub's release asset limit.
-# (stat -f is BSD/macOS, stat -c is GNU/Linux.)
+# (stat -c is GNU, -f is BSD; GNU has another -f.)
 check-size:
 	@for f in $(foreach p,$(PROVIDERS),$(call box_file,$(p))); do \
-	  size=$$(stat -f %z "$$f" 2>/dev/null || stat -c %s "$$f") || exit 1; \
+	  size=$$(stat -c %s "$$f" 2>/dev/null || stat -f %z "$$f") || exit 1; \
 	  if [ "$$size" -ge $(MAX_ASSET) ]; then echo "$$f is $$size bytes, over GitHub's 2 GiB limit" >&2; exit 1; fi; \
 	  echo "$$f: $$size bytes (limit $(MAX_ASSET))"; \
 	done
@@ -194,5 +199,5 @@ publish: check-size
 	@echo "Now commit and push $(CATALOG)."
 
 clean:
-	rm -rf output-libvirt output-virtualbox output-vbox-import boxes
+	rm -rf output-libvirt output-virtualbox output-vbox-import output-source boxes
 	rm -f packer-*.log build-*.out
