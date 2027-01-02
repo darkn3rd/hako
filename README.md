@@ -201,7 +201,8 @@ Windows features that WSL2 needs (see [below](#setting-up-with-mise)). `make`
 needs a Unix shell, with the tools on its `PATH`:
 
 - **MSYS2** is the shell to use. It ignores most of the Windows `PATH`, so
-  install the tools in it: `pacman -S make jq perl openssh` (`shasum` comes with Perl).
+  install the tools in it: `pacman -S make jq perl openssh` (`shasum` comes with Perl),
+  and `git` for `scripts/test-results`.
   `make publish` also needs `gh`. To use the one installed in Windows, set
   `MSYS2_PATH_TYPE=inherit` in Windows before opening the shell.
 - **PowerShell** has no Unix shell on its `PATH`, and `make` stops with a

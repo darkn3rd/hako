@@ -27,6 +27,8 @@ die() { echo "test-results: $*" >&2; exit 2; }
 usage() { sed -n '2,/^# shellcheck/p' "$root/scripts/test-results" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 
 command -v jq >/dev/null || die "jq is not installed (mise install, in a distro's directory)"
+# MSYS2 doesn't see the git installed in Windows.
+need_git() { command -v git >/dev/null || die "git is not on the PATH (in MSYS2: pacman -S git)"; }
 # On Windows, jq ends its lines with CRLF, and MSYS would rewrite arguments
 # that look like paths. Files are therefore given to jq on stdin.
 jq() { MSYS2_ARG_CONV_EXCL='*' command jq "$@" | tr -d '\r'; }
@@ -171,6 +173,7 @@ tools_json() {
 
 cmd_host() {
   [[ $# -eq 1 ]] || usage
+  need_git
   [[ $1 =~ ^[a-z0-9][a-z0-9.-]*$ ]] || die "a host ID has only a-z, 0-9, '.' and '-'"
   local file=$dir/hosts/$1.json hardware
   hardware=$(hardware_json)
@@ -351,6 +354,7 @@ cmd_run() {
   done
   [[ ${#targets[@]} -gt 0 ]] || usage
 
+  need_git
   host=$(git config hako.host || true)
   [[ -n $host ]] || die "this machine has no ID yet: scripts/test-results host ID"
   [[ -f $dir/hosts/$host.json ]] || die "no $dir/hosts/$host.json: scripts/test-results host $host"
