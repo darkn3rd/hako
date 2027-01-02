@@ -1,0 +1,497 @@
+#!/usr/bin/env bash
+# Run make build, test or fixtures-test for a distro and record the result,
+# the timings and the host in test-results/ (see its README.md).
+#
+#   scripts/test-results host ID
+#       Name this machine: write test-results/hosts/ID.json with its hardware
+#       and remember ID in this clone. Once per machine. ID is public.
+#   scripts/test-results run DISTRO TARGET... [--pr N] [--note TEXT] [VAR=VALUE...]
+#       TARGET is build, test or fixtures-test. VAR=VALUE goes to make. Each
+#       provider is run and recorded on its own, and a failure doesn't stop
+#       the rest.
+#   scripts/test-results show [COMMIT]
+#       Print the results for a main commit (default: the last one tested) as
+#       Markdown tables, all hosts together.
+#   scripts/test-results hosts
+#       Print the processor and its features for every host, side by side.
+#   scripts/test-results check
+#       Check every file in test-results/.
+# shellcheck disable=SC2094  # basename doesn't read the file
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+dir=test-results
+
+die() { echo "test-results: $*" >&2; exit 2; }
+usage() { sed -n '2,/^# shellcheck/p' "$root/scripts/test-results" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
+
+command -v jq >/dev/null || die "jq is not installed (mise install, in a distro's directory)"
+# On Windows, jq ends its lines with CRLF, and MSYS would rewrite arguments
+# that look like paths. Files are therefore given to jq on stdin.
+jq() { MSYS2_ARG_CONV_EXCL='*' command jq "$@" | tr -d '\r'; }
+
+# --- The machine -----------------------------------------------------------
+
+on_windows() { case $(uname -s) in *_NT*) return 0 ;; *) return 1 ;; esac; }
+
+# cim CLASS PROPERTY: one value from Windows, on one line.
+cim() {
+  powershell.exe -NoProfile -Command "(Get-CimInstance $1 | Select-Object -First 1).$2" </dev/null 2>/dev/null |
+    tr -d '\r' | sed 's/  */ /g; s/^ //; s/ $//' | head -n 1
+}
+
+host_arch() { case $(uname -m) in arm64|aarch64) echo arm64 ;; *) echo amd64 ;; esac; }
+
+# cpu_words: the processor's feature flags as this OS names them: Linux and Git Bash have /proc/cpuinfo, macOS has sysctl.
+cpu_words() {
+  if [[ $(uname -s) != Darwin ]]; then
+    sed -n 's/^\(flags\|Features\)[[:space:]]*: //p' /proc/cpuinfo | head -n 1
+  elif [[ $(host_arch) == arm64 ]]; then
+    { sysctl hw.optional 2>/dev/null || true; } | sed -n 's/^hw\.optional\.\(.*\.\)\{0,1\}\([A-Za-z0-9_]*\): 1$/\2/p'
+  else
+    sysctl -n machdep.cpu.features machdep.cpu.leaf7_features machdep.cpu.extfeatures 2>/dev/null || true
+  fi | tr '\n' ' '
+}
+
+# cpu_field NAME: family, model or stepping, which tell apart processors that
+# are sold under one name. x86 only.
+cpu_field() {
+  if [[ $(uname -s) == Darwin ]]; then
+    sysctl -n "machdep.cpu.$1" 2>/dev/null || true
+  else
+    local name=$1
+    if [[ $name == family ]]; then name='cpu family'; fi
+    sed -n "s/^${name}[[:space:]]*: \([0-9][0-9]*\)\$/\1/p" /proc/cpuinfo | head -n 1
+  fi
+}
+
+# The hardware, which stays the same from run to run. cores and threads are
+# for each processor.
+hardware_json() {
+  local machine='' cpu='' count=1 cores='' threads='' memory='' family='' model='' stepping=''
+  if [[ $(uname -s) == Darwin ]]; then
+    machine=$(sysctl -n hw.model) cpu=$(sysctl -n machdep.cpu.brand_string)
+    count=$(sysctl -n hw.packages 2>/dev/null || echo 1)
+    cores=$(sysctl -n hw.physicalcpu) threads=$(sysctl -n hw.logicalcpu)
+    cores=$((cores / count)) threads=$((threads / count))
+    memory=$(sysctl -n hw.memsize | awk '{ printf "%d", $1 / 1024 }')
+  elif on_windows; then
+    machine=$(cim Win32_ComputerSystem Model) cpu=$(cim Win32_ComputerSystem Manufacturer)
+    # Some makers repeat their name in the model.
+    [[ $machine == "$cpu"* ]] || machine="$cpu $machine"
+    cpu=$(cim Win32_Processor Name)
+    count=$(cim Win32_ComputerSystem NumberOfProcessors)
+    cores=$(cim Win32_Processor NumberOfCores)
+    threads=$(cim Win32_Processor NumberOfLogicalProcessors)
+    memory=$(cim Win32_ComputerSystem TotalPhysicalMemory | awk '{ printf "%d", $1 / 1024 }')
+  else
+    machine=$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | paste -sd ' ' - || true)
+    cpu=$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p' | head -n 1)
+    count=$(lscpu -p=SOCKET | grep -v '^#' | sort -u | wc -l | tr -d ' ')
+    cores=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l | tr -d ' ')
+    threads=$(getconf _NPROCESSORS_ONLN)
+    cores=$((cores / count)) threads=$((threads / count))
+    memory=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+  fi
+  if [[ $(host_arch) == amd64 ]]; then
+    family=$(cpu_field family) model=$(cpu_field model) stepping=$(cpu_field stepping)
+  fi
+  # The features get Linux's names on every OS. Only a few are kept: those
+  # that decide whether a box runs, or affect its speed. level sums up the rest.
+  # The system reports a little less memory than is installed: round up.
+  jq -n --arg arch "$(host_arch)" --arg machine "$machine" --arg cpu "$cpu" --arg count "$count" \
+    --arg cores "$cores" --arg threads "$threads" --arg memory "$memory" \
+    --arg family "$family" --arg model "$model" --arg stepping "$stepping" --arg words "$(cpu_words)" '
+    def num: if . == "" then null else tonumber end;
+    def text: if . == "" then null else . end;
+    def linux_name:
+      ascii_downcase
+      | {"pni": "sse3", "sse4.1": "sse4_1", "sse4.2": "sse4_2", "avx1.0": "avx", "abm": "lzcnt",
+         "sha": "sha_ni", "lahf": "lahf_lm", "advsimd": "asimd", "feat_aes": "aes",
+         "feat_sha256": "sha2", "feat_lse": "atomics"}[.] // .;
+    ($words | [scan("[^ ]+") | linux_name] | unique) as $all
+    | def has_all($names): ($names - $all) == [];
+      (if $arch == "amd64"
+       then ["aes", "sha_ni", "avx", "avx2", "avx512f", "avx512vl"]
+       else ["aes", "sha2", "atomics", "asimd", "sve"]
+       end) as $kept
+    | { arch: $arch, machine: ($machine | text), memory_gb: ($memory | num | if . then . / 1048576 | ceil else . end),
+        processors: [
+          { model: ($cpu | text), count: ($count | num), cores: ($cores | num), threads: ($threads | num) }
+          + (if $arch == "amd64" then
+               { family: ($family | num), model_number: ($model | num), stepping: ($stepping | num),
+                 # The levels of the x86-64 psABI. LZCNT is part of v3 too, but Git Bash leaves it out.
+                 level: (if $all == [] then null
+                   elif has_all(["cx16", "lahf_lm", "popcnt", "sse3", "ssse3", "sse4_1", "sse4_2"]) | not then "x86-64-v1"
+                   elif has_all(["avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "movbe"]) | not then "x86-64-v2"
+                   elif has_all(["avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"]) | not then "x86-64-v3"
+                   else "x86-64-v4" end) }
+             else {} end)
+          + { features: (if $all == [] then null
+                else $kept - ($kept - $all) end) }
+        ] }'
+}
+
+os_name() {
+  if [[ $(uname -s) == Darwin ]]; then
+    echo "macOS $(sw_vers -productVersion)"
+  elif on_windows; then
+    echo "$(cim Win32_OperatingSystem Caption | sed 's/^Microsoft //') $(cim Win32_OperatingSystem Version)"
+  else
+    local wsl=''
+    if grep -qi microsoft /proc/version; then wsl=' (WSL)'; fi
+    # shellcheck source=/dev/null
+    echo "$(. /etc/os-release && echo "$PRETTY_NAME")$wsl"
+  fi
+}
+
+# version COMMAND [ARG...]: the version in its output, or nothing when it is
+# missing or prints none.
+version() {
+  command -v "$1" >/dev/null || return 0
+  { "$@" </dev/null 2>/dev/null || true; } | tr -d '\r' |
+    LC_ALL=C sed -n 's/^\([^0-9]*[ v]\)\{0,1\}\([0-9][0-9]*\.[0-9][0-9A-Za-z._-]*\).*/\2/p' | head -n 1
+}
+
+# What can change between runs on the same machine.
+tools_json() {
+  local qemu=qemu-system-x86_64 plugins=''
+  if [[ $(host_arch) == arm64 ]]; then qemu='qemu-system-aarch64'; fi
+  if command -v vagrant >/dev/null; then
+    plugins=$(vagrant plugin list </dev/null 2>/dev/null | tr -d '\r' || true)
+  fi
+  jq -n --arg packer "$(version packer version)" --arg qemu "$(version "$qemu" --version)" \
+    --arg virtualbox "$(version VBoxManage --version)" --arg vagrant "$(version vagrant --version)" \
+    --arg libvirt "$(version virsh --version)" --arg plugins "$plugins" '
+    { packer: $packer, qemu: $qemu, virtualbox: $virtualbox, vagrant: $vagrant, libvirt: $libvirt }
+    + ([$plugins | split("\n")[] | capture("^(?<key>vagrant-[A-Za-z0-9_-]+) \\((?<value>[^,)]+)")] | from_entries)
+    | with_entries(select(.value != ""))'
+}
+
+cmd_host() {
+  [[ $# -eq 1 ]] || usage
+  [[ $1 =~ ^[a-z0-9][a-z0-9.-]*$ ]] || die "a host ID has only a-z, 0-9, '.' and '-'"
+  local file=$dir/hosts/$1.json hardware
+  hardware=$(hardware_json)
+  mkdir -p "$dir/hosts"
+  # An ID stands for one machine: don't let a second one take it over. Values
+  # that are null in the file are unknown, and features can change with the
+  # firmware or a hypervisor, so those are updated.
+  if [[ -f $file ]] && ! jq -e --argjson new "$hardware" '
+      def identity: del(.processors[]? | .features, .level);
+      identity as $old | ($new | identity) as $new
+      | [$old | paths(scalars)] | all(.[]; . as $p | ($old | getpath($p)) == ($new | getpath($p)))
+    ' < "$file" >/dev/null; then
+    die "$file describes other hardware; pick another ID, or edit the file if this machine changed"
+  fi
+  if [[ ! -f $file || $(jq -S . < "$file") != $(jq -S . <<<"$hardware") ]]; then
+    printf '%s\n' "$hardware" > "$file"
+    echo "wrote $file; commit it with the results:"
+  fi
+  git config hako.host "$1"
+  cat "$file"
+}
+
+# --- Recording -------------------------------------------------------------
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# "7.4s", "812ms" or "1min 2.3s" as seconds; nothing when it isn't a time.
+seconds() {
+  LC_ALL=C awk -v t="$1" 'BEGIN {
+    n = split(t, a, " "); if (!n) exit
+    for (i = 1; i <= n; i++) {
+      v = a[i]
+      if (v !~ /^[0-9.]+(ms|min|s)$/) exit
+      f = v ~ /ms$/ ? 0.001 : v ~ /min$/ ? 60 : 1
+      sub(/[a-z]+$/, "", v); s += v * f
+    }
+    printf "%.1f", s }'
+}
+
+# add_result RESULT_JSON: append it to this run in the file of the main commit
+# and host. The lock is for runs side by side on one machine.
+add_result() {
+  local file=$dir/$commit_dir/$host.json lock=$dir/.lock tmp n=0
+  mkdir -p "$dir/$commit_dir"
+  until mkdir "$lock" 2>/dev/null; do
+    n=$((n + 1))
+    [[ $n -lt 30 ]] || die "$lock is still there; remove it if no other run is going"
+    sleep 1
+  done
+  tmp=$file.tmp
+  if [[ -f $file ]]; then
+    cat "$file"
+  else
+    jq -n --argjson commit "$commit_json" --arg host "$host" \
+      '{schema: 1, commit: $commit, host: $host, runs: []}'
+  fi | jq --argjson run "$run_json" --argjson result "$1" '
+    ([.runs[] | .started == $run.started and .distro == $run.distro] | index(true)) as $i
+    | if $i == null then .runs += [$run + {results: [$result]}]
+      else .runs[$i].results += [$result] end' > "$tmp" && mv "$tmp" "$file"
+  rmdir "$lock"
+  echo "recorded in $file" >&2
+}
+
+# settings [VAR=VALUE...]: read the distro Makefile's own settings.
+settings() {
+  local out
+  out=$(make -s --no-print-directory -C "$distro" -f Makefile -f ../scripts/print-settings.mk \
+    print-settings "$@") || die "could not read the settings of $distro/Makefile"
+  eval "$out"
+}
+
+# result_json KEY VALUE...: *_s values become numbers, empty ones are left out.
+result_json() {
+  jq -n '
+    [$ARGS.positional | range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}]
+    | map(select(.value != "") | if .key | endswith("_s") then .value |= tonumber else . end)
+    | from_entries' --args "$@"
+}
+
+# in_log SED_SCRIPT LOG: the first line the script prints.
+in_log() { tr -d '\r' < "$2" | LC_ALL=C sed -n "$1" | head -n 1; }
+
+# run_provider TARGET PROVIDER: make build or make test for one provider.
+run_provider() {
+  local target=$1 provider=$2 started start status=0 result log vagrant_provider='' docker='' failure=''
+  settings ${vars[@]+"${vars[@]}"} PROVIDERS="$provider"
+  # A build is dated today unless VERSION is given; the rest use the newest box.
+  if [[ $target == build && -z $given_version ]]; then VERSION=$(date +%Y.%m.%d); fi
+  if [[ -z $VERSION ]]; then
+    echo "test-results: no $ARCH $provider box in $distro/boxes; nothing run or recorded" >&2
+    return 1
+  fi
+  started=$(now) start=$(date +%s)
+  log=$dir/logs/$(date -u +%Y%m%dT%H%M%SZ)-$distro-$target-$provider.log
+  make -C "$distro" "$target" ${vars[@]+"${vars[@]}"} PROVIDERS="$provider" VERSION="$VERSION" 2>&1 |
+    tee -i "$log" || status=1
+  if [[ $status == 1 && $target == test ]] && grep -q '^no such box: ' "$log"; then
+    echo "test-results: nothing recorded (VERSION= picks another box)" >&2
+    return 1
+  fi
+  if [[ -n $interrupted ]]; then result=interrupted
+  elif [[ $status == 0 ]]; then result=pass
+  else
+    result=fail failure=$(in_log 's/^FAIL: //p' "$log")
+    if [[ -z $failure && $target == test ]] && ! grep -q '^vagrant up took ' "$log"; then
+      failure="vagrant up did not finish"
+    fi
+  fi
+  if [[ $target == test ]]; then
+    docker=$DOCKER_TEST vagrant_provider=$provider
+    if [[ $provider == libvirt ]]; then vagrant_provider=${LIBVIRT_VAGRANT:-qemu}; fi
+  fi
+  add_result "$(result_json target "$target" box "$BOX" box_version "$VERSION" arch "$ARCH" \
+    provider "$provider" vagrant_provider "$vagrant_provider" result "$result" failure "$failure" \
+    started "$started" duration_s "$(($(date +%s) - start))" \
+    vagrant_up_s "$(in_log 's/^vagrant up took \([0-9]*\)s$/\1/p' "$log")" \
+    boot_s "$(in_log 's/^boot time[^:]*: \([0-9.]*\)s (limit.*/\1/p' "$log")" \
+    max_boot_s "$(in_log 's/^boot time.*(limit \([0-9.]*\)s)$/\1/p' "$log")" \
+    docker_test "$docker" \
+    kernel "$(in_log 's/^hostname: .* kernel: \([^ ]*\)$/\1/p' "$log")")"
+  [[ $result == pass ]]
+}
+
+# run_fixtures: make fixtures-test, one result per fixture. It prints a RUN
+# line, then a PASS or FAIL line, for each, which gives their times.
+run_fixtures() {
+  local log status=1 line name result started='' start=0 boot recorded=''
+  if ! grep -q '^fixtures-test' "$distro/Makefile"; then
+    echo "test-results: $distro has no fixtures" >&2
+    return 1
+  fi
+  settings ${vars[@]+"${vars[@]}"}
+  log=$dir/logs/$(date -u +%Y%m%dT%H%M%SZ)-$distro-fixtures-test.log
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    case $line in 'make exit status: '*) status=${line##* }; break ;; esac
+    printf '%s\n' "$line" | tee -a "$log"
+    case $line in
+      'RUN  '*) started=$(now) start=$(date +%s) ;;
+      'PASS '*|'FAIL '*)
+        [[ -n $started ]] || continue
+        name=${line:5} name=${name%%[: ]*}
+        result=pass boot=$(seconds "${line##*, }")
+        if [[ $line == FAIL* ]]; then result=fail boot=''; fi
+        fixture_result "$name" "$result" "$started" "$(($(date +%s) - start))" "$boot"
+        started='' recorded=1 ;;
+    esac
+  done < <(s=0; make -C "$distro" fixtures-test ${vars[@]+"${vars[@]}"} 2>&1 || s=$?
+           echo "make exit status: $s")
+  [[ -n $recorded ]] || echo "test-results: no fixture ran; nothing recorded" >&2
+  [[ $status == 0 ]]
+}
+
+# fixture_result NAME RESULT STARTED DURATION BOOT
+fixture_result() {
+  local provider=${1%-*}
+  # The qemu fixtures boot the libvirt box.
+  add_result "$(result_json target fixtures-test fixture "$1" box "$BOX" box_version "$VERSION" \
+    arch "$ARCH" provider "${provider/qemu/libvirt}" vagrant_provider "$provider" \
+    result "$2" started "$3" duration_s "$4" boot_s "$5")"
+}
+
+cmd_run() {
+  [[ $# -ge 2 ]] || usage
+  distro=$1; shift
+  [[ -f $distro/Makefile ]] || die "no distro '$distro'"
+  local targets=() pr='' note='' target provider failed='' base head dirty=false
+  vars=() given_version='' interrupted=''
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      build|test|fixtures-test) targets+=("$1") ;;
+      --pr)   pr=${2:-}; [[ $pr =~ ^[0-9]+$ ]] || die "--pr needs a number"; shift ;;
+      --note) note=${2:-}; [[ -n $note ]] || die "--note needs a text"; shift ;;
+      *=*)    vars+=("$1"); case $1 in VERSION=*) given_version=1 ;; esac ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  [[ ${#targets[@]} -gt 0 ]] || usage
+
+  host=$(git config hako.host || true)
+  [[ -n $host ]] || die "this machine has no ID yet: scripts/test-results host ID"
+  [[ -f $dir/hosts/$host.json ]] || die "no $dir/hosts/$host.json: scripts/test-results host $host"
+
+  # Results are filed under the main commit that the checkout is based on.
+  # Anything on top of it, committed or not, goes in "change".
+  head=$(git rev-parse HEAD)
+  base=$(git merge-base HEAD origin/main) || die "no origin/main: git fetch origin"
+  [[ -z $(git status --porcelain --untracked-files=no -- . ":(exclude)$dir") ]] || dirty=true
+  [[ -z $pr || $head != "$base" || $dirty == true ]] || die "--pr: this checkout is main itself"
+  commit_dir=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd "$base")-${base:0:7}
+  commit_json=$(git log -1 --format='%H%n%s' "$base" | jq -R . | jq -sc '{sha: .[0], subject: .[1]}')
+  mkdir -p "$dir/logs"
+
+  run_json=$(jq -n --arg started "$(now)" --arg distro "$distro" --arg os "$(os_name)" \
+    --argjson tools "$(tools_json)" --arg head "$head" --arg base "$base" \
+    --argjson dirty "$dirty" --arg pr "$pr" --arg note "$note" '
+    {started: $started, distro: $distro, os: $os, tools: $tools}
+    + (if $head != $base or $dirty then
+         {change: ({sha: $head, dirty: $dirty} + (if $pr != "" then {pr: ($pr | tonumber)} else {} end))}
+       else {} end)
+    + (if $note != "" then {note: $note} else {} end)')
+
+  # Ctrl-C stops make; the run is still recorded, as interrupted.
+  trap 'interrupted=1' INT
+  for target in "${targets[@]}"; do
+    if [[ $target == fixtures-test ]]; then
+      run_fixtures || failed="$failed fixtures-test"
+    else
+      settings ${vars[@]+"${vars[@]}"}
+      for provider in $PROVIDERS; do
+        run_provider "$target" "$provider" || failed="$failed $target/$provider"
+        [[ -z $interrupted ]] || exit 130
+      done
+    fi
+    [[ -z $interrupted ]] || exit 130
+  done
+  [[ -z $failed ]] || { echo "test-results: not passed:$failed" >&2; exit 1; }
+}
+
+# --- Reading ---------------------------------------------------------------
+
+result_files() { find "$dir" -path "$dir/20*" -name '*.json' | LC_ALL=C sort; }
+
+# all_hosts: {ID: contents} of hosts/.
+all_hosts() {
+  local f
+  for f in "$dir"/hosts/*.json; do
+    jq --arg id "$(basename "$f" .json)" '{key: $id, value: .}' < "$f"
+  done | jq -s from_entries
+}
+
+cmd_hosts() {
+  all_hosts | jq -r '
+    to_entries as $hosts
+    | ([$hosts[].value.processors[].features // [] | .[]] + ["avx", "avx2", "avx512f"] | unique) as $features
+    | def row($name; value): "| \($name) | " + ([$hosts[].value | value // "not recorded" | tostring] | join(" | ")) + " |";
+      "| | " + ([$hosts[].key] | join(" | ")) + " |",
+      "|---|" + ($hosts | map("---|") | add),
+      row("Machine"; .machine),
+      row("Processors"; [.processors[] | (if (.count // 1) > 1 then "\(.count) x " else "" end) + .model] | join(", ")),
+      row("Cores / threads of each"; .processors[0] | if .cores then "\(.cores) / \(.threads)" else null end),
+      row("Family, model, stepping"; if .arch == "arm64" then "–" else .processors[0] end | if type == "string" then . elif .family then "\(.family), \(.model_number), \(.stepping)" else null end),
+      row("Level"; if .arch == "amd64" then .processors[0].level else "arm64" end),
+      ($features[] | . as $f
+       | row("`\($f)`"; .processors[0].features | if . == null then null elif index($f) then "yes" else "no" end))'
+}
+
+cmd_show() {
+  local match=${1:-} f files=() hosts
+  if [[ -z $match ]]; then
+    [[ -n $(result_files) ]] || die "no results yet"
+    match=$(result_files | while IFS= read -r f; do cat "$f"; done |
+      jq -rs 'max_by(.runs[-1].started).commit.sha')
+  fi
+  while IFS= read -r f; do files+=("$f"); done < <(result_files | grep -- "-${match:0:7}[^/]*/")
+  [[ ${#files[@]} -gt 0 ]] || die "no results for main commit $match"
+  hosts=$(all_hosts)
+  cat "${files[@]}" | jq -rs --argjson hosts "$hosts" '
+    . as $files
+    | def s: if . == null then "" else "\(.) s" end;
+      def cell: tostring | gsub("\\|"; "\\|");
+    "## main at \($files[0].commit.sha[0:7]): \($files[0].commit.subject)", "",
+    "| Host | Machine | Processor | CPU features | Memory | OS | Tools |", "|---|---|---|---|---|---|---|",
+    ([$files[] | .host as $id | .runs[] | {id: $id, os, tools}] | unique[]
+     | $hosts[.id] as $m
+     | [.id, $m.machine // "", 
+        ([$m.processors[] | (if (.count // 1) > 1 then "\(.count) x " else "" end) + .model] | join(", ")),
+        ($m.processors[0] | if .features == null then "not recorded" else
+           ([.level | select(.)] + (if .level then
+              [("avx", "avx2", "avx512f") as $f | (if .features | index($f) then "" else "no " end)
+               + {"avx": "AVX", "avx2": "AVX2", "avx512f": "AVX-512"}[$f]] else .features end)) | join(", ") end),
+        (if $m.memory_gb then "\($m.memory_gb) GB" else "" end), .os,
+        (.tools | to_entries | map("\(.key) \(.value)") | join(", "))]
+     | "| " + (map(cell) | join(" | ")) + " |"),
+    "",
+    "| Box | Version | Arch | Test | Provider | Host | Result | `vagrant up` | Boot | Whole run | Notes |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+    ([$files[] | .host as $id | .runs[] | . as $run | .results[]
+      | . + {id: $id, change: $run.change, note: $run.note}]
+     | sort_by(.box, .target, .fixture // "", .provider, .id, .started)[]
+     | [ .box, .box_version, .arch, (.fixture // .target),
+         (.provider + (if (.vagrant_provider // .provider) != .provider then " (\(.vagrant_provider))" else "" end)),
+         .id, (if .result == "pass" then "pass" else "**\(.result)**" end),
+         (.vagrant_up_s | s), (.boot_s | s), (.duration_s | s),
+         ([ .failure,
+            (.change | if . then (if .pr then "PR \(.pr) " else "" end) + "at \(.sha[0:7])"
+               + (if .dirty then ", uncommitted changes" else "" end) else null end),
+            (if .docker_test == "0" then "no Docker test" else null end),
+            .note ] | map(select(.)) | join("; ")) ]
+     | "| " + (map(cell) | join(" | ")) + " |")'
+}
+
+cmd_check() {
+  local f bad='' problem
+  for f in "$dir"/hosts/*.json; do
+    jq -e '.arch and (.processors | length > 0 and all(.[]; .model))' < "$f" >/dev/null 2>&1 ||
+      { echo "$f: not a host file"; bad=1; }
+  done
+  for f in $(result_files); do
+    problem=$(jq -r --arg host "$(basename "$f" .json)" --arg name "$(basename "$(dirname "$f")")" '
+      def need($keys): . as $o | $keys[] | select($o[.] == null) | "no \(.)";
+      . as $file
+      | [ (if .schema != 1 then "schema is not 1" else empty end),
+          (if .host != $host then "host is not the file name" else empty end),
+          (if $name | endswith("-" + $file.commit.sha[0:7]) then empty else "commit is not the directory name" end),
+          (.runs[] | need(["started", "distro", "os", "tools", "results"]),
+            (.results[]
+             | need(["target", "box", "box_version", "arch", "provider", "result", "started"]),
+               (select(.result | IN("pass", "fail", "interrupted") | not) | "unknown result \(.result)"),
+               (to_entries[] | select((.key | endswith("_s")) and (.value | type) != "number")
+                | "\(.key) is not a number")))
+        ] | unique | join(", ")' < "$f" 2>/dev/null) || problem="not a results file"
+    [[ -f $dir/hosts/$(basename "$f") ]] || problem="${problem:+$problem, }no hosts/$(basename "$f")"
+    if [[ -n $problem ]]; then echo "$f: $problem"; bad=1; fi
+  done
+  [[ -z $bad ]] || exit 1
+  echo ok
+}
+
+case ${1:-} in
+  host|run|show|hosts|check) cmd=$1; shift; "cmd_$cmd" "$@" ;;
+  *) usage ;;
+esac

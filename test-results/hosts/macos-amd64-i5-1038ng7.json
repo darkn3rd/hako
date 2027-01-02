@@ -1,0 +1,18 @@
+{
+  "arch": "amd64",
+  "machine": null,
+  "memory_gb": null,
+  "processors": [
+    {
+      "model": "Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz",
+      "count": null,
+      "cores": null,
+      "threads": null,
+      "family": null,
+      "model_number": null,
+      "stepping": null,
+      "level": null,
+      "features": null
+    }
+  ]
+}

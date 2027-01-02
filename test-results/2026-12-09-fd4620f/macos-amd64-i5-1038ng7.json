@@ -1,0 +1,356 @@
+{
+  "schema": 1,
+  "commit": {
+    "sha": "fd4620fae32b5a9599ac45cb7bb7fb933a5b2395",
+    "subject": "Add Rocky Linux 10 and AlmaLinux 10 boxes (arm64 and amd64; libvirt and VirtualBox) (#8)"
+  },
+  "host": "macos-amd64-i5-1038ng7",
+  "runs": [
+    {
+      "started": "2026-12-08T22:42:42Z",
+      "distro": "rockylinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "build",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "result": "pass",
+          "started": "2026-12-08T22:42:42Z",
+          "duration_s": 371.8,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "build",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-08T22:48:56Z",
+          "duration_s": 482.8,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-08T22:57:34Z",
+      "distro": "rockylinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-08T22:57:34Z",
+          "duration_s": 157.4,
+          "vagrant_up_s": 29,
+          "boot_s": 10.0,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "test",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-08T23:00:14Z",
+          "duration_s": 226.8,
+          "vagrant_up_s": 54,
+          "boot_s": 11.8,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-08T23:27:20Z",
+      "distro": "rockylinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "qemu-bios",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-08T23:27:20Z",
+          "duration_s": 62.4,
+          "boot_s": 10.3,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "qemu-uefi",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-08T23:28:26Z",
+          "duration_s": 55.3,
+          "boot_s": 10.1,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-08T23:29:24Z",
+          "duration_s": 111.6,
+          "boot_s": 11.2,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-08T23:31:18Z",
+          "duration_s": 96.5,
+          "boot_s": 12.4,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-08T23:48:32Z",
+      "distro": "almalinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "build",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "result": "pass",
+          "started": "2026-12-08T23:48:32Z",
+          "duration_s": 132.1,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "build",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-08T23:50:47Z",
+          "duration_s": 375.3,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-09T00:01:52Z",
+      "distro": "almalinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-09T00:01:52Z",
+          "duration_s": 148.6,
+          "vagrant_up_s": 26,
+          "boot_s": 9.1,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "test",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-09T00:04:24Z",
+          "duration_s": 210.3,
+          "vagrant_up_s": 49,
+          "boot_s": 14.2,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-09T00:26:10Z",
+      "distro": "almalinux",
+      "os": "macOS 26.7.3",
+      "tools": {
+        "packer": "1.16.0",
+        "qemu": "11.0.1",
+        "virtualbox": "7.2.22r175245",
+        "vagrant": "2.4.9",
+        "libvirt": "12.4.0",
+        "vagrant-qemu": "0.8.0",
+        "vagrant-vz": "0.1.1"
+      },
+      "change": {
+        "sha": "f5f2f9d45e7f14e6dadd7283ef1b8ea200924676",
+        "dirty": false
+      },
+      "note": "imported from the run-log branch",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "qemu-bios",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-09T00:26:10Z",
+          "duration_s": 59.2,
+          "boot_s": 9.5,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "qemu-uefi",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "libvirt",
+          "vagrant_provider": "qemu",
+          "result": "pass",
+          "started": "2026-12-09T00:27:14Z",
+          "duration_s": 53.7,
+          "boot_s": 9.0,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-09T00:28:10Z",
+          "duration_s": 102.9,
+          "boot_s": 11.9,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.08",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-09T00:29:55Z",
+          "duration_s": 98.3,
+          "boot_s": 15.2,
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    }
+  ]
+}

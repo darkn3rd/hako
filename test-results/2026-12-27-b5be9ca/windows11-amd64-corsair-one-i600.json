@@ -1,0 +1,669 @@
+{
+  "schema": 1,
+  "commit": {
+    "sha": "b5be9ca3c486a48512d9ff7c1427f826d4dbb64d",
+    "subject": "Add Hyper-V boxes for Ubuntu, Debian, Rocky Linux, AlmaLinux and Gentoo (#39)"
+  },
+  "host": "windows11-amd64-corsair-one-i600",
+  "runs": [
+    {
+      "started": "2026-12-27T07:05:04Z",
+      "distro": "almalinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:05:04Z",
+          "duration_s": 156,
+          "vagrant_up_s": 49,
+          "boot_s": 10.1,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:05:04Z",
+      "distro": "freebsd",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/freebsd-15.1",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:05:04Z",
+          "duration_s": 119,
+          "vagrant_up_s": 61,
+          "boot_s": 10.0,
+          "max_boot_s": 15,
+          "kernel": "15.1-RELEASE-p8"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:05:05Z",
+      "distro": "rockylinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:05:05Z",
+          "duration_s": 168,
+          "vagrant_up_s": 54,
+          "boot_s": 10.1,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:07:03Z",
+      "distro": "debian",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/debian-13",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:07:03Z",
+          "duration_s": 338,
+          "vagrant_up_s": 155,
+          "boot_s": 7.4,
+          "max_boot_s": 15,
+          "kernel": "6.12.121+deb13-amd64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:07:41Z",
+      "distro": "fedora",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/fedora-45",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:07:41Z",
+          "duration_s": 117,
+          "vagrant_up_s": 55,
+          "boot_s": 6.6,
+          "max_boot_s": 15,
+          "kernel": "7.3.9-300.fc45.x86_64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:07:52Z",
+      "distro": "alpine",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/alpine-3.24",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:07:52Z",
+          "duration_s": 112,
+          "vagrant_up_s": 42,
+          "boot_s": 9.9,
+          "max_boot_s": 15,
+          "kernel": "6.18.69-0-virt"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:09:37Z",
+      "distro": "nixos",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/nixos-26.05",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:09:37Z",
+          "duration_s": 115,
+          "vagrant_up_s": 53,
+          "boot_s": 11.3,
+          "max_boot_s": 15,
+          "kernel": "6.12.122"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:09:44Z",
+      "distro": "endeavouros",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/endeavouros",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:09:44Z",
+          "duration_s": 111,
+          "vagrant_up_s": 51,
+          "boot_s": 10.7,
+          "max_boot_s": 15,
+          "kernel": "7.3.9-arch1-1"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:11:31Z",
+      "distro": "gentoo",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/gentoo",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:11:31Z",
+          "duration_s": 1068,
+          "vagrant_up_s": 60,
+          "boot_s": 7.6,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.18.68-gentoo-dist-bin"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:11:34Z",
+      "distro": "ubuntu",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log of a direct scripts/test-box.sh run",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/ubuntu-26.04",
+          "box_version": "2026.11.21",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:11:34Z",
+          "duration_s": 295,
+          "vagrant_up_s": 39,
+          "boot_s": 8.9,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "7.0.0-44-generic"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:21:25Z",
+      "distro": "ubuntu",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "note": "several VMs at once; imported from the log; both fixtures together took 180 s",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/ubuntu-26.04",
+          "box_version": "2026.11.21",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:25Z",
+          "boot_s": 10.3
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/ubuntu-26.04",
+          "box_version": "2026.11.21",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:25Z",
+          "boot_s": 8.4
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:21:40Z",
+      "distro": "almalinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log; both fixtures together took 203 s",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:40Z",
+          "boot_s": 10.6
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/almalinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:40Z",
+          "boot_s": 9.7
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:21:55Z",
+      "distro": "rockylinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log; both fixtures together took 223 s",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:55Z",
+          "boot_s": 12.1
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:21:55Z",
+          "boot_s": 13.1
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T07:25:53Z",
+      "distro": "gentoo",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "5675744c0a9deef0f0b34018e8eb3c66dea04669",
+        "dirty": false,
+        "pr": 40
+      },
+      "note": "several VMs at once; imported from the log; both fixtures together took 194 s",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/gentoo",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:25:53Z",
+          "boot_s": 9.5
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/gentoo",
+          "box_version": "2026.12.20",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T07:25:53Z",
+          "boot_s": 8.1
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T20:28:57Z",
+      "distro": "rockylinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "06ca047c25dc0dec3472c85955030889d3752bf7",
+        "dirty": false
+      },
+      "note": "up to 4 VMs at once; box repackaged from the Vagrant cache; the guest kernel hung early in the boot",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "fail",
+          "failure": "vagrant up did not finish",
+          "started": "2026-12-27T20:29:01Z",
+          "duration_s": 337,
+          "docker_test": "1"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T20:30:22Z",
+      "distro": "debian",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "06ca047c25dc0dec3472c85955030889d3752bf7",
+        "dirty": true
+      },
+      "note": "up to 4 VMs at once; box repackaged from the Vagrant cache",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/debian-13",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:30:26Z",
+          "duration_s": 349,
+          "vagrant_up_s": 159,
+          "boot_s": 6.9,
+          "max_boot_s": 15,
+          "kernel": "6.12.121+deb13-amd64"
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T20:30:43Z",
+      "distro": "rockylinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "06ca047c25dc0dec3472c85955030889d3752bf7",
+        "dirty": true
+      },
+      "note": "up to 4 VMs at once; box repackaged from the Vagrant cache",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:30:56Z",
+          "duration_s": 124,
+          "boot_s": 12.3
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:33:00Z",
+          "duration_s": 104,
+          "boot_s": 12.8
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T20:31:08Z",
+      "distro": "debian",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "06ca047c25dc0dec3472c85955030889d3752bf7",
+        "dirty": true
+      },
+      "note": "up to 4 VMs at once; box repackaged from the Vagrant cache",
+      "results": [
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-bios",
+          "box": "hako/debian-13",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:31:17Z",
+          "duration_s": 85,
+          "boot_s": 7.2
+        },
+        {
+          "target": "fixtures-test",
+          "fixture": "virtualbox-uefi",
+          "box": "hako/debian-13",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:32:43Z",
+          "duration_s": 316,
+          "boot_s": 6.7
+        }
+      ]
+    },
+    {
+      "started": "2026-12-27T20:34:49Z",
+      "distro": "rockylinux",
+      "os": "Windows 11 Home 10.0.26300",
+      "tools": {
+        "virtualbox": "7.2.14r174565",
+        "vagrant": "2.4.9"
+      },
+      "change": {
+        "sha": "06ca047c25dc0dec3472c85955030889d3752bf7",
+        "dirty": true
+      },
+      "note": "up to 4 VMs at once; box repackaged from the Vagrant cache",
+      "results": [
+        {
+          "target": "test",
+          "box": "hako/rockylinux-10",
+          "box_version": "2026.12.09",
+          "arch": "amd64",
+          "provider": "virtualbox",
+          "vagrant_provider": "virtualbox",
+          "result": "pass",
+          "started": "2026-12-27T20:34:52Z",
+          "duration_s": 180,
+          "vagrant_up_s": 52,
+          "boot_s": 12.8,
+          "max_boot_s": 15,
+          "docker_test": "1",
+          "kernel": "6.12.0-264.24.1.el10_3.x86_64"
+        }
+      ]
+    }
+  ]
+}
